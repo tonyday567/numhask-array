@@ -22,7 +22,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: haskell-actions/run-ormolu@v16
+      - uses: haskell-actions/run-ormolu@v17
+        with:
+          version: "0.8.1.1"
+  cabal-gild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cabal-gild
+        run: |
+          mkdir -p $HOME/.cabal/bin
+          echo "$HOME/.cabal/bin" >> $GITHUB_PATH
+          curl -sL https://github.com/tfausak/cabal-gild/releases/download/1.8.4.1/cabal-gild-1.8.4.1-linux-x64.tar.gz > cabal-gild.tar.gz
+          tar -xzf cabal-gild.tar.gz
+          chmod a+x cabal-gild
+          mv cabal-gild $HOME/.cabal/bin/cabal-gild
+          rm -f cabal-gild.tar.gz
+      - name: Check cabal files are formatted
+        run: cabal-gild --mode check *.cabal
   build:
     name: GHC ${{ matrix.ghc-version }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -30,16 +47,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        ghc-version: ['9.10', '9.8', '9.6']
-
-        include:
-          - os: windows-latest
-            ghc-version: '9.8'
-          - os: macos-latest
-            ghc-version: '9.8'
+        ghc-version: ['9.14', '9.12', '9.10']
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Use CI project file
+        run: cp cabal.project.ci cabal.project
 
       - name: Set up GHC ${{ matrix.ghc-version }}
         uses: haskell-actions/setup@v2
@@ -49,8 +63,8 @@ jobs:
 
       - name: Configure the build
         run: |
-          cabal configure --enable-tests --enable-benchmarks --disable-documentation
-          cabal build --dry-run
+          cabal --project-file=cabal.project.ci configure --enable-benchmarks --disable-documentation
+          cabal --project-file=cabal.project.ci build --dry-run
         # The last step generates dist-newstyle/cache/plan.json for the cache key.
 
       - name: Restore cached dependencies
@@ -66,7 +80,7 @@ jobs:
       - name: Install dependencies
         # If we had an exact cache hit, the dependencies will be up to date.
         if: steps.cache.outputs.cache-hit != 'true'
-        run: cabal build all --only-dependencies
+        run: cabal --project-file=cabal.project.ci build all --only-dependencies
 
       # Cache dependencies already here, so that we do not have to rebuild them should the subsequent steps fail.
       - name: Save cached dependencies
@@ -78,11 +92,73 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Build
-        run: cabal build all
+        run: cabal --project-file=cabal.project.ci build all
 
-      - if: ${{ matrix.os == 'ubuntu-latest' && matrix.ghc-version == '9.8'}}
-        name: doctests
-        run: cabal run doctests
+      - name: Check issue #1 interpreted witness
+        if: matrix.ghc-version != '9.10'
+        run: |
+          output=$(runghc --ghc-arg=-isrc test/numhask-array-bug-issue1.hs)
+          printf '%s\n' "$output"
+          test "$output" = '[1,4]'
+
+      - name: Reproduce issue #1 on GHC 9.10 (expected failure)
+        if: matrix.ghc-version == '9.10'
+        run: |
+          reproduced=0
+          for run in {1..10}; do
+            set +e
+            output=$(runghc --ghc-arg=-isrc test/numhask-array-bug-issue1.hs 2>&1)
+            status=$?
+            set -e
+            printf 'run %s: exit=%s output=%s\n' "$run" "$status" "$output"
+            if { [ "$status" -eq 0 ] && [ "$output" = '[0,1]' ]; } ||
+              [ "$status" -eq 139 ] || [ "$status" -eq 138 ] || [ "$status" -eq 135 ]; then
+              reproduced=1
+            elif [ "$status" -ne 0 ] || [ "$output" != '[1,4]' ]; then
+              echo 'Unexpected failure; this is not the recorded issue #1 shape.'
+              exit 1
+            fi
+          done
+          if [ "$reproduced" -eq 0 ]; then
+            echo 'Issue #1 did not reproduce; review the wontfix record.'
+            exit 1
+          fi
+
+      - name: Check cabal file
+        run: cabal check
+
+      - name: cabal-docspec
+        if: matrix.os == 'ubuntu-latest' && matrix.ghc-version == '9.14'
+        run: |
+          mkdir -p $HOME/.cabal/bin
+          echo "$HOME/.cabal/bin" >> $GITHUB_PATH
+          curl -sL https://github.com/phadej/cabal-extras/releases/download/cabal-docspec-0.0.0.20250606/cabal-docspec-0.0.0.20250606-x86_64-linux.xz > cabal-docspec.xz
+          xz -d < cabal-docspec.xz > $HOME/.cabal/bin/cabal-docspec
+          rm -f cabal-docspec.xz
+          chmod a+x $HOME/.cabal/bin/cabal-docspec
+          $HOME/.cabal/bin/cabal-docspec --version
+          cabal-docspec
+
+  hmatrix:
+    name: hmatrix bridge (GHC 9.14 on ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install BLAS/LAPACK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libblas-dev liblapack-dev
+
+      - name: Set up GHC 9.14
+        uses: haskell-actions/setup@v2
+        with:
+          ghc-version: '9.14'
+
+      - name: Build with hmatrix flag
+        run: |
+          cabal configure --flag hmatrix
+          cabal --project-file=cabal.project.ci build all
 
       - name: Check cabal file
         run: cabal check

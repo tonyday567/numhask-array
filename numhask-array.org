@@ -1,0 +1,586 @@
+
+
+* numhask-array
+
+[[https://hackage.haskell.org/package/numhask-array][file:https://img.shields.io/hackage/v/numhask-array.svg
+]][[https://github.com/tonyday567/harry/actions?query=workflow%3Ahaskell-ci][file:https://github.com/tonyday567/numhask-array/workflows/haskell-ci/badge.svg]]
+
+* Imports
+
+#+begin_src haskell-ng :results output
+:r
+:set -Wno-name-shadowing
+:set -Wno-type-defaults
+:set -XDataKinds
+import qualified NumHask.Array.Shape as S
+import qualified NumHask.Array.Fixed as F
+import qualified NumHask.Array as A
+import Prettyprinter
+import GHC.TypeNats
+import Data.Vector qualified as V
+a = F.range @[2,3,4]
+pretty a
+e = F.array @[3,3] @Double [4,12,-16,12,37,-43,-16,-43,98]
+pretty e
+l = F.chol e
+pretty l
+#+end_src
+
+#+RESULTS:
+#+begin_example
+Configuration is affected by the following files:
+- cabal.project
+- cabal.project.local
+Build profile: -w ghc-9.12.2 -O1
+In order, the following will be built (use -v for more details):
+ - numhask-array-0.1.3.0 (interactive) (lib) (first run)
+Preprocessing library for numhask-array-0.1.3.0...
+GHCi, version 9.12.2: https://www.haskell.org/ghc/  :? for help
+<no location info>: warning: [GHC-32850] [-Wmissing-home-modules]
+    These modules are needed for compilation but not listed in your .cabal file's other-modules for ‘numhask-array-0.1.3.0-inplace’ :
+        NumHask.Array NumHask.Array.Shape NumHask.Array.Sort
+
+[1 of 4] Compiling NumHask.Array.Shape     ( src/NumHask.Array/Shape.hs, interpreted )
+[2 of 4] Compiling NumHask.Array.Sort      ( src/NumHask.Array/Sort.hs, interpreted )
+[3 of 4] Compiling NumHask.Array     ( src/NumHask.Array/Array.hs, interpreted )
+[4 of 4] Compiling NumHask.Array.Fixed     ( src/NumHask.Array/Fixed.hs, interpreted )
+Ok, four modules loaded.
+4
+Loaded GHCi configuration from /Users/tonyday567/haskell/numhask-array/.ghci
+[1 of 4] Compiling NumHask.Array.Shape     ( src/NumHask.Array/Shape.hs, interpreted )
+[2 of 4] Compiling NumHask.Array.Sort      ( src/NumHask.Array/Sort.hs, interpreted )
+[3 of 4] Compiling NumHask.Array     ( src/NumHask.Array/Array.hs, interpreted )
+[4 of 4] Compiling NumHask.Array.Fixed     ( src/NumHask.Array/Fixed.hs, interpreted )
+Ok, four modules loaded.
+Ok, four modules reloaded.
+<interactive>:7:17: error: [GHC-76037]
+    Not in scope: data constructor ‘NumHask.Array’
+    Note: No module named ‘NumHask.Array’ is imported.
+[[[0,1,2,3],
+  [4,5,6,7],
+  [8,9,10,11]],
+ [[12,13,14,15],
+  [16,17,18,19],
+  [20,21,22,23]]]
+[[4.0,12.0,-16.0],
+ [12.0,37.0,-43.0],
+ [-16.0,-43.0,98.0]]
+[[2.0,0.0,0.0],
+ [6.0,1.0,0.0],
+ [-8.0,5.0,3.0]]
+#+end_example
+
+* chol
+
+#+begin_src haskell-ng :results output
+ll = F.expand (*) l l
+F.shape ll
+pretty ll
+#+end_src
+
+#+RESULTS:
+#+begin_example
+[3,3,3,3]
+[[[[4.0,0.0,0.0],
+   [12.0,2.0,0.0],
+   [-16.0,10.0,6.0]],
+  [[0.0,0.0,0.0],
+   [0.0,0.0,0.0],
+   [-0.0,0.0,0.0]],
+  [[0.0,0.0,0.0],
+   [0.0,0.0,0.0],
+   [-0.0,0.0,0.0]]],
+ [[[12.0,0.0,0.0],
+   [36.0,6.0,0.0],
+   [-48.0,30.0,18.0]],
+  [[2.0,0.0,0.0],
+   [6.0,1.0,0.0],
+   [-8.0,5.0,3.0]],
+  [[0.0,0.0,0.0],
+   [0.0,0.0,0.0],
+   [-0.0,0.0,0.0]]],
+ [[[-16.0,-0.0,-0.0],
+   [-48.0,-8.0,-0.0],
+   [64.0,-40.0,-24.0]],
+  [[10.0,0.0,0.0],
+   [30.0,5.0,0.0],
+   [-40.0,25.0,15.0]],
+  [[6.0,0.0,0.0],
+   [18.0,3.0,0.0],
+   [-24.0,15.0,9.0]]]]
+#+end_example
+
+
+#+begin_src haskell-ng :results output
+lla = F.toDynamic ll
+-- F.extracts (F.Dims @'[0]) ll
+#+end_src
+
+#+RESULTS:
+: A.indexes :: Dims -> [Int] -> Array a -> Array a
+
+
+#+begin_src haskell-ng :results output
+A.shape lla
+A.index lla [0,0,0,0]
+:t A.extracts [0] lla
+shape (A.extracts [0] lla)
+
+fmap shape (A.extracts [0] lla)
+pretty $ A.extracts [0] lla
+#+end_src
+
+#+RESULTS:
+: [3,3,3,3]
+: 4.0
+: A.extracts [0] lla :: Array (Array Double)
+: [3]
+: UnsafeArray [3] [[3,3,3],[3,3,3],[3,3,3]]
+: [UnsafeArray [3,3,3] [4.0,0.0,0.0,12.0,2.0,0.0,-16.0,10.0,6.0,0.0,0.0,0.0,0.0,0.0,0.0,-0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,-0.0,0.0,0.0],UnsafeArray [3,3,3] [12.0,0.0,0.0,36.0,6.0,0.0,-48.0,30.0,18.0,2.0,0.0,0.0,6.0,1.0,0.0,-8.0,5.0,3.0,0.0,0.0,0.0,0.0,0.0,0.0,-0.0,0.0,0.0],UnsafeArray [3,3,3] [-16.0,-0.0,-0.0,-48.0,-8.0,-0.0,64.0,-40.0,-24.0,10.0,0.0,0.0,30.0,5.0,0.0,-40.0,25.0,15.0,6.0,0.0,0.0,18.0,3.0,0.0,-24.0,15.0,9.0]]
+
+#+begin_src haskell-ng :results output
+:t A.extracts [0] lla
+#+end_src
+
+#+RESULTS:
+: A.extracts [0] lla :: Array (Array Double)
+
+* expand
+
+
+#+begin_src haskell-ng :results output
+:t expand (,)
+#+end_src
+
+#+RESULTS:
+: expand (,) :: Array a -> Array b -> Array (a, b)
+
+
+#+begin_src haskell-ng :results output
+a = A.indices [3,3]
+pretty a
+#+end_src
+
+#+RESULTS:
+: [[[0,0],[0,1],[0,2]],
+:  [[1,0],[1,1],[1,2]],
+:  [[2,0],[2,1],[2,2]]]
+
+#+begin_src haskell-ng :results output
+pretty $ fmap pretty $ expand (,) a a
+#+end_src
+
+#+RESULTS:
+#+begin_example
+[[[[([0, 0], [0, 0]),([0, 0], [0, 1]),([0, 0], [0, 2])],
+   [([0, 0], [1, 0]),([0, 0], [1, 1]),([0, 0], [1, 2])],
+   [([0, 0], [2, 0]),([0, 0], [2, 1]),([0, 0], [2, 2])]],
+  [[([0, 1], [0, 0]),([0, 1], [0, 1]),([0, 1], [0, 2])],
+   [([0, 1], [1, 0]),([0, 1], [1, 1]),([0, 1], [1, 2])],
+   [([0, 1], [2, 0]),([0, 1], [2, 1]),([0, 1], [2, 2])]],
+  [[([0, 2], [0, 0]),([0, 2], [0, 1]),([0, 2], [0, 2])],
+   [([0, 2], [1, 0]),([0, 2], [1, 1]),([0, 2], [1, 2])],
+   [([0, 2], [2, 0]),([0, 2], [2, 1]),([0, 2], [2, 2])]]],
+ [[[([1, 0], [0, 0]),([1, 0], [0, 1]),([1, 0], [0, 2])],
+   [([1, 0], [1, 0]),([1, 0], [1, 1]),([1, 0], [1, 2])],
+   [([1, 0], [2, 0]),([1, 0], [2, 1]),([1, 0], [2, 2])]],
+  [[([1, 1], [0, 0]),([1, 1], [0, 1]),([1, 1], [0, 2])],
+   [([1, 1], [1, 0]),([1, 1], [1, 1]),([1, 1], [1, 2])],
+   [([1, 1], [2, 0]),([1, 1], [2, 1]),([1, 1], [2, 2])]],
+  [[([1, 2], [0, 0]),([1, 2], [0, 1]),([1, 2], [0, 2])],
+   [([1, 2], [1, 0]),([1, 2], [1, 1]),([1, 2], [1, 2])],
+   [([1, 2], [2, 0]),([1, 2], [2, 1]),([1, 2], [2, 2])]]],
+ [[[([2, 0], [0, 0]),([2, 0], [0, 1]),([2, 0], [0, 2])],
+   [([2, 0], [1, 0]),([2, 0], [1, 1]),([2, 0], [1, 2])],
+   [([2, 0], [2, 0]),([2, 0], [2, 1]),([2, 0], [2, 2])]],
+  [[([2, 1], [0, 0]),([2, 1], [0, 1]),([2, 1], [0, 2])],
+   [([2, 1], [1, 0]),([2, 1], [1, 1]),([2, 1], [1, 2])],
+   [([2, 1], [2, 0]),([2, 1], [2, 1]),([2, 1], [2, 2])]],
+  [[([2, 2], [0, 0]),([2, 2], [0, 1]),([2, 2], [0, 2])],
+   [([2, 2], [1, 0]),([2, 2], [1, 1]),([2, 2], [1, 2])],
+   [([2, 2], [2, 0]),([2, 2], [2, 1]),([2, 2], [2, 2])]]]]
+#+end_example
+
+#+begin_src haskell-ng :results output
+x2 = A.diag $ A.extracts [1,3] (A.expand (,) a a)
+:t x2
+A.shape x2
+fmap A.shape x2
+-- vsep $ A.arrayAs (fmap pretty $ x2)
+import Data.Bifunctor
+:t x2
+inds = fmap (fmap (uncurry (<>))) x2
+:t S.flatten [3,3]
+fl = fmap (fmap (bimap (S.flatten [3,3]) (S.flatten [3,3]))) x2
+pretty fl
+#+end_src
+
+#+RESULTS:
+: x2 :: Array (Array ([Int], [Int]))
+: [3]
+: UnsafeArray [3] [[3,3],[3,3],[3,3]]
+: x2 :: Array (Array ([Int], [Int]))
+: S.flatten [3,3] :: [Int] -> Int
+: [UnsafeArray [3,3] [(0,0),(0,3),(0,6),(3,0),(3,3),(3,6),(6,0),(6,3),(6,6)],UnsafeArray [3,3] [(1,1),(1,4),(1,7),(4,1),(4,4),(4,7),(7,1),(7,4),(7,7)],UnsafeArray [3,3] [(2,2),(2,5),(2,8),(5,2),(5,5),(5,8),(8,2),(8,5),(8,8)]]
+
+#+begin_src haskell-ng :results output
+F.tabulate (F.cross_ (F.range @[3,3])) :: F.Array [3,3] Int
+#+end_src
+
+#+RESULTS:
+: [0,0,7,0,9,46,0,18,85]
+
+* extracts
+
+
+** NumHask.Array
+
+After an extracts, diag collects together elements where the indices are equal.
+
+ #+begin_src haskell-ng :results output
+ a = A.range [3,3]
+ ppretty = vsep . arrayAs . fmap pretty
+ acc = asArray . scanl (+) (konst [3,3] 0) . arrayAs
+ cross a = join . diag . extracts [0,1] . join . acc . drop 0 (-1) . diag . extracts [1,3] $ expand (*) a a
+ pretty (cross a)
+ #+end_src
+
+ #+RESULTS:
+ : [[0,0,0],
+ :  [0,9,18],
+ :  [7,46,85]]
+
+
+#+begin_src haskell-ng :results output
+e'' = join $ asArray $ scanl (+) (konst [3,3] 0) (arrayAs $ A.drop 0 (-1) e')
+join $ diag $ extracts [0,1] e''
+#+end_src
+
+#+RESULTS:
+: UnsafeArray [3,3] [0,0,0,0,9,18,7,46,85]
+
+
+*** collect
+
+#+begin_src haskell-ng :results output
+:set -Wno-incomplete-patterns
+collect a [i,j] = sum ( fmap (\k -> a ! [i, k] * a ! [j, k]) (A.range [j]))
+:t collect
+
+pretty $ tabulate [3,3] (collect a)
+#+end_src
+
+#+RESULTS:
+: collect :: Num a => Array a -> [Int] -> a
+: [[0,0,7],
+:  [0,9,46],
+:  [0,18,85]]
+
+
+
+
+ #+begin_src haskell-ng :results output
+ e = expand (*) a a
+ e' = diag $ extracts [1,3] e
+ pretty $ fmap pretty e'
+ e'' = join $ asArray $ scanl (+) (konst [3,3] 0) (arrayAs $ A.drop 0 (-1) e')
+ e''' = join $ diag $ extracts [0,1] e''
+ pretty e'''
+ #+end_src
+
+ #+RESULTS:
+ #+begin_example
+ [[[0,0,0],
+  [0,9,18],
+  [0,18,36]],[[1,4,7],
+  [4,16,28],
+  [7,28,49]],[[4,10,16],
+  [10,25,40],
+  [16,40,64]]]
+ [[0,0,0],
+  [0,9,18],
+  [7,46,85]]
+ #+end_example
+
+
+#+begin_src haskell-ng :results output
+a = F.range @[3,3]
+e = F.expand (*) a a
+F.shape e
+ex = F.extracts (F.Dims @[1,3]) e
+exd = F.diag ex
+exdd = F.dropB (F.Dim @0) (SNat @1) exd
+pretty $ fmap pretty e'
+
+-- ex = F.extracts @[1,3] e
+-- e' = F.diag $ F.extracts @[1,3] e
+-- pretty $ fmap pretty e'
+-- e'' = join $ asArray $ scanl (+) (konst [3,3] 0) (arrayAs $ A.drop 0 (-1) e')
+-- e''' = join $ diag $ extracts [0,1] e''
+-- pretty e'''
+-- F.dropB (F.Dim @0) (SNat @1) e'
+#+end_src
+
+#+RESULTS:
+: [3,3,3,3]
+: [[[0,0,0],
+:  [0,9,18],
+:  [0,18,36]],[[1,4,7],
+:  [4,16,28],
+:  [7,28,49]],[[4,10,16],
+:  [10,25,40],
+:  [16,40,64]]]
+
+#+begin_src haskell-ng :results output
+:k! Eval (DropDim 0 1 '[3])
+#+end_src
+
+#+RESULTS:
+: Eval (DropDim 0 1 '[3]) :: [Natural]
+: = '[2]
+
+ #+begin_src haskell-ng :results output
+ F.shape e
+ maps [1] id (join e')
+ pretty $ join e'
+ #+end_src
+
+ #+RESULTS:
+ #+begin_example
+ UnsafeArray [3,3,3] [0,0,0,0,9,18,0,18,36,1,4,7,4,16,28,7,28,49,4,10,16,10,25,40,16,40,64]
+ [[[0,0,0],
+   [0,9,18],
+   [0,18,36]],
+  [[1,4,7],
+   [4,16,28],
+   [7,28,49]],
+  [[4,10,16],
+   [10,25,40],
+   [16,40,64]]]
+ #+end_example
+
+* cross
+
+#+begin_src haskell-ng :results output
+
+c = F.tabulate (F.cross_ (F.range @[3,3])) :: F.Array [3,3] Int
+pretty c
+#+end_src
+
+#+RESULTS:
+: [[0,0,7],
+:  [0,9,46],
+:  [0,18,85]]
+
+
+
+* issue #1 bug
+
+** to reproduce with `cabal repl`
+
+#+begin_src haskell-ng :results output
+ghci> :load NumHask.Array.Fixed
+ghci> import NumHask.Array.Shape qualified as S
+ghci> import NumHask.Array.Fixed qualified as F
+ghci> F.indexes (S.SNats @'[1]) (S.fins @'[3] [1]) (F.range @[2,3])
+[Error: [Cabal-7125]
+repl failed for numhask-array-0.1.3.0. The build process segfaulted (i.e. SIGSEGV).
+#+end_src
+
+** cabal repl
+
+`cabal repl` segfaults or computes the wrong answer.
+
+#+begin_src haskell-ng :results output
+ghci> import NumHask.Array.Fixed qualified as F
+ghci> import NumHask.Array.Shape qualified as S
+ghci> F.indexes (S.SNats @'[1]) (S.fins @'[3] [1]) (F.range @[2,3])
+[Error: [Cabal-7125]
+repl failed for numhask-array-0.1.3.0. The build process segfaulted (i.e. SIGSEGV).
+#+end_src
+
+`ståck ghci` and `ghc --interactive -isrc` both reproduce this result.
+
+** cabal repl numhask-array:exe:numhask-array-bug-issue1
+
+`cabl repl numhask-array:exe:numhask-array-bug-issue1` (created to reproduce the error in an executable) gives the correct answer:
+
+#+begin_src haskell-ng :results output
+ghci> import NumHask.Array.Fixed qualified as F
+ghci> import NumHask.Array.Shape qualified as S
+ghci> F.indexes (S.SNats @'[1]) (S.fins @'[3] [1]) (range @[2,3])
+[1,4]
+#+end_src
+
+** write-ghc-environment-files: always
+
+With write-ghc-environment-files switch on (a requirement of doctest-parallel), there are many other ways of running the same code.
+
+
+`ghci` and `ghc --interactive` works as expected.
+
+but
+
+`ghc --interactive -isrc` gives the bug.
+
+A doctest with this code also passes with cabal-docspec and doctest-parallel.
+
+Without an environment file, getting any of these commands to run is problematic.
+
+** runhaskell
+
+The bug is reproduced with runhaskell:
+
+#+begin_src sh :results output
+➜  numhask-array git:(simplification) ✗ runhaskell test/numhask-array-bug-issue1.hs
+using module functions: [1,4]
+using inplace functions:[1,4]
+➜  numhask-array git:(simplification) ✗ runhaskell --ghc-arg='-isrc' test/numhask-array-bug-issue1.hs
+
+using module functions: [0,1]
+using inplace functions:[0,1]
+➜  numhask-array git:(simplification) ✗
+➜  numhask-array git:(simplification) ✗ runhaskell --ghc-arg='-isrc' test/numhask-array-bug-issue1.hs
+
+using module functions: [[1]    62817 segmentation fault
+➜  numhask-array git:(simplification) ✗
+#+end_src
+
+#+begin_src sh :results output
+runghc --ghc-arg='-isrc' test/numhask-array-bug-issue1.hs
+using module functions: [[1]    18646 segmentation fault  runghc --ghc-arg='-isrc' test/numhask-array-bug-issue1.hs
+➜  numhask-array git:(main) ✗ runghc test/numhask-array-bug-issue1.hs --ghc-arg='-isrc'
+using module functions: [1,4]
+using inplace functions:[1,4]
+#+end_src
+
+
+* issue #5
+
+** ghc-9.8 doctest parallel run
+
+#+begin_src sh :results output
+➜  numhask-array git:(simplification) ✗ cabal build --write-ghc-environment-files=always
+➜  numhask-array git:(simplification) ✗ cabal run doctests
+Configuration is affected by the following files:
+- cabal.project
+- cabal.project.local
+[INFO   ] [ThreadId 4] Examples: 606  Tried: 606  Errors: 0  Unexpected output: 0
+#+end_src
+
+** docspec is ok with ghc-9.12
+
+#+begin_src sh :results output
+➜  numhask-array git:(simplification) ✗ cabal-docspec
+[   0.00031] ghc.info: ghc
+[   0.00683] process.0.start: cwd=/var/folders/gn/pj_vmm396lx33phgx2m8qlyw0000gn/T/ ghc --info
+[   0.11000] docspec.component: numhask-array-0.1.3.0 lib
+[   0.11031] docspec.phase1: NumHask.Array: /Users/tonyday567/haskell/numhask-array/./src/NumHask.Array/Array.hs
+[   0.11081] docspec.phase1: NumHask.Array.Fixed: /Users/tonyday567/haskell/numhask-array/./src/NumHask.Array/Fixed.hs
+[   0.11105] docspec.phase1: NumHask.Array.Shape: /Users/tonyday567/haskell/numhask-array/./src/NumHask.Array/Shape.hs
+[   0.11128] docspec.phase1: NumHask.Array.Sort: /Users/tonyday567/haskell/numhask-array/./src/NumHask.Array/Sort.hs
+[   0.42187] docspec.phase2: NumHask.Array
+[   4.11229] docspec.phase2: NumHask.Array.Fixed
+[   9.83338] docspec.phase2: NumHask.Array.Shape
+[  10.99746] docspec.phase2: NumHask.Array.Sort
+[  11.07196] doctest.summary:
+Total:       661; Tried:  661; Skipped:    0; Success:  661; Errors:    0; Failures    0
+Examples:    606; Tried:  606; Skipped:    0; Success:  606; Errors:    0; Failures    0
+Setup:        55; Tried:   55; Skipped:    0; Success:   55; Errors:    0; Failures    0
+
+[  11.07261] peu.completed: OK
+➜  numhask-array git:(simplification) ✗
+#+end_src
+
+** doctest attempt:
+
+#+begin_src sh :results output
+cabal repl --with-compiler=doctest -v
+#+end_src
+
+#+begin_src sh :results output
+src/NumHask.Array/Fixed.hs:521: failure in expression `with (A.range [2,3,4]) show'
+expected: "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]"
+ but got: "*** Exception: Shape Mismatch
+           ^
+          CallStack (from HasCallStack):
+            error, called at src/NumHask.Array/Fixed.hs:473:14 in numhask-array-0.1.3.0-inplace:NumHask.Array.Fixed
+
+src/NumHask.Array/Fixed.hs:863: failure in expression `toDynamic $ rowWise indexesT (S.SNats @[1,0]) a'
+expected: UnsafeArray [4] [12,13,14,15]
+ but got: UnsafeArray [4] [0,1,2,3]
+                           ^
+
+Examples: 661  Tried: 101  Errors: 0  Failures: 2
+doctest: user error (Language.Haskell.GhciWrapper.close: Interpreter exited with an error (ExitFailure (-11)))
+Error: [Cabal-7125]
+repl failed for numhask-array-0.1.3.0-inplace.
+CallStack (from HasCallStack):
+  dieWithException, called at src/Distribution/Client/ProjectOrchestration.hs:1241:21 in cabal-install-3.14.2.0-inplace:Distribution.Client.ProjectOrchestration
+
+➜  numhask-array git:(simplification) ✗
+#+end_src
+
+** ghc-9.12
+
+#+begin_src sh :results output
+➜  numhask-array git:(simplification) ✗ cabal run doctests
+Configuration is affected by the following files:
+- cabal.project
+- cabal.project.local
+[ERROR  ] [ThreadId 21] /Users/tonyday567/haskell/numhask-array/src/NumHask.Array/Shape.hs:414: failure in expression `:k! Eval (Rank [2,3,4])'
+[ERROR  ] [ThreadId 21] expected: ...
+[ERROR  ] [ThreadId 21]           = 3
+[ERROR  ] [ThreadId 21]  but got: Eval (Rank [2,3,4]) :: GHC.Num.Natural.Natural
+[ERROR  ] [ThreadId 21]           = Eval (Length [2, 3, 4])
+[ERROR  ] [ThreadId 21]             ^
+
+[ERROR  ] [ThreadId 21] /Users/tonyday567/haskell/numhask-array/src/NumHask.Array/Shape.hs:464: failure in expression `:k! Eval (Rerank 4 [2,3,4])'
+[ERROR  ] [ThreadId 21] expected: ...
+[ERROR  ] [ThreadId 21]           = [1, 2, 3, 4]
+[ERROR  ] [ThreadId 21]  but got: Eval (Rerank 4 [2,3,4]) :: [GHC.Num.Natural.Natural]
+[ERROR  ] [ThreadId 21]           = If
+[ERROR  ] [ThreadId 21]             ^
+[ERROR  ] [ThreadId 21]               (Eval (Not =<< (4 <= 3)))
+[ERROR  ] [ThreadId 21]               (Eval
+[ERROR  ] [ThreadId 21]                  (Fcf.Data.List.UnfoldrCase
+[ERROR  ] [ThreadId 21]                     (Fcf.Data.List.NumIter 1)
+[ERROR  ] [ThreadId 21]                     (If (Eval (Not =<< (1 <= 0))) (Just '(1, 0)) Nothing))
+[ERROR  ] [ThreadId 21]                Fcf.Class.Monoid.<> [2, 3, 4])
+[ERROR  ] [ThreadId 21]               ('[Eval
+[ERROR  ] [ThreadId 21]                    (Foldr
+[ERROR  ] [ThreadId 21]                       (*)
+[ERROR  ] [ThreadId 21]                       1
+[ERROR  ] [ThreadId 21]                       (Fcf.Data.List.Take_
+[ERROR  ] [ThreadId 21]                          ((3 GHC.Internal.TypeNats.- 4) GHC.Internal.TypeNats.+ 1)
+[ERROR  ] [ThreadId 21]                          [2, 3, 4]))]
+[ERROR  ] [ThreadId 21]                Fcf.Class.Monoid.<> Fcf.Data.List.Drop_
+[ERROR  ] [ThreadId 21]                                      ((3 GHC.Internal.TypeNats.- 4) GHC.Internal.TypeNats.+ 1)
+[ERROR  ] [ThreadId 21]                                      [2, 3, 4])
+
+[ERROR  ] [ThreadId 21] /Users/tonyday567/haskell/numhask-array/src/NumHask.Array/Shape.hs:647: failure in expression `:k! Eval (IsSubset [2,3,4] [2,3,4])'
+[ERROR  ] [ThreadId 21] expected: ...
+[ERROR  ] [ThreadId 21]           = True
+[ERROR  ] [ThreadId 21]  but got: Eval (IsSubset [2,3,4] [2,3,4]) :: Bool
+[ERROR  ] [ThreadId 21]           = Eval (TyEq 3 3)
+[ERROR  ] [ThreadId 21]             ^
+
+[ERROR  ] [ThreadId 21] /Users/tonyday567/haskell/numhask-array/src/NumHask.Array/Shape.hs:673: failure in expression `:k! Eval (ExceptDims [1,2] [2,3,4])'
+[ERROR  ] [ThreadId 21] expected: ...
+[ERROR  ] [ThreadId 21]           = '[0]
+[ERROR  ] [ThreadId 21]  but got: Eval (ExceptDims [1,2] [2,3,4]) :: [GHC.Num.Natural.Natural]
+[ERROR  ] [ThreadId 21]           = Eval
+[ERROR  ] [ThreadId 21]             ^
+[ERROR  ] [ThreadId 21]               (Foldl'
+[ERROR  ] [ThreadId 21]                  (Flip DeleteDim)
+[ERROR  ] [ThreadId 21]                  [0, 1, 2]
+[ERROR  ] [ThreadId 21]                  (Eval
+[ERROR  ] [ThreadId 21]                     (Fcf.Data.List.Rev
+[ERROR  ] [ThreadId 21]                        (Eval
+[ERROR  ] [ThreadId 21]                           (NumHask.Array.Shape.PreDeletePositionsGo
+[ERROR  ] [ThreadId 21]                              (Eval (Map (NumHask.Array.Shape.DecPast 1) '[2])) '[1]))
+[ERROR  ] [ThreadId 21]                        '[])))
+
+[INFO   ] [ThreadId 4] Examples: 606  Tried: 603  Errors: 0  Unexpected output: 4
+➜  numhask-array git:(simplification) ✗
+#+end_src

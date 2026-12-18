@@ -1,0 +1,5 @@
+packages:
+  numhask-array.cabal
+  ../numhask/numhask.cabal
+
+write-ghc-environment-files: always

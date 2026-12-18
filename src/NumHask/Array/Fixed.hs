@@ -1,1173 +1,2866 @@
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DerivingStrategies #-}
+{-# LANGUAGE FunctionalDependencies #-}
+{-# LANGUAGE PatternSynonyms #-}
 {-# LANGUAGE RebindableSyntax #-}
+{-# LANGUAGE RoleAnnotations #-}
 {-# LANGUAGE TypeFamilies #-}
-{-# OPTIONS_GHC -Wno-incomplete-uni-patterns #-}
+{-# LANGUAGE UndecidableInstances #-}
+{-# LANGUAGE ViewPatterns #-}
 {-# OPTIONS_GHC -Wno-redundant-constraints #-}
 
--- | Arrays with a fixed shape (known shape at compile time).
+-- | Arrays with shape information and computations at a type-level.
 module NumHask.Array.Fixed
-  ( -- $usage
+  ( -- * Usage
+    -- $usage
+
+    -- * Fixed Arrays
     Array (..),
+    unsafeArray,
+    validate,
+    safeArray,
+    array,
+    unsafeModifyShape,
+    unsafeModifyVector,
+
+    -- * Dimensions
+    Dim,
+    pattern Dim,
+    Dims,
+    pattern Dims,
 
     -- * Conversion
-    with,
-    shape,
+    FromVector (..),
     toDynamic,
+    with,
 
-    -- * Operators
-    takes,
-    reshape,
-    transpose,
-    indices,
-    ident,
-    sequent,
-    diag,
-    undiag,
-    singleton,
-    selects,
-    selectsExcept,
-    folds,
-    extracts,
-    extractsExcept,
-    joins,
-    maps,
-    concatenate,
-    insert,
-    append,
-    reorder,
-    expand,
-    expandr,
-    apply,
-    contract,
-    dot,
-    mult,
-    slice,
-    squeeze,
+    -- * Shape Access
+    shape,
+    rank,
+    size,
+    length,
+    isNull,
 
-    -- * Scalar
+    -- * Indexing
+    index,
+    unsafeIndex,
+    (!),
+    (!?),
+    tabulate,
+    unsafeTabulate,
+    backpermute,
+    unsafeBackpermute,
 
-    --
-    -- Scalar specialisations
+    -- * Scalars
     fromScalar,
     toScalar,
+    isScalar,
+    asSingleton,
+    asScalar,
 
-    -- * Vector
+    -- * Array Creation
+    empty,
+    range,
+    corange,
+    indices,
+    ident,
+    konst,
+    singleton,
+    diag,
+    undiag,
 
-    --
-    -- Vector specialisations.
+    -- * Element-level functions
+    zipWith,
+    modify,
+    imap,
+
+    -- * Function generalisers
+    rowWise,
+    colWise,
+
+    -- * Single-dimension functions
+    take,
+    takeB,
+    drop,
+    dropB,
+    select,
+    insert,
+    delete,
+    append,
+    prepend,
+    concatenate,
+    couple,
+    slice,
+    rotate,
+
+    -- * Multi-dimension functions
+    takes,
+    takeBs,
+    drops,
+    dropBs,
+    indexes,
+    indexesT,
+    slices,
+    heads,
+    lasts,
+    tails,
+    inits,
+
+    -- * Function application
+    extracts,
+    reduces,
+    joins,
+    join,
+    traverses,
+    maps,
+    filters,
+    zips,
+    modifies,
+    diffs,
+
+    -- * Array expansion & contraction
+    expand,
+    coexpand,
+    contract,
+    prod,
+    dot,
+    mult,
+    windows,
+
+    -- * Search
+    find,
+    findNoOverlap,
+    isPrefixOf,
+    isSuffixOf,
+    isInfixOf,
+
+    -- * Shape manipulations
+    fill,
+    cut,
+    cutSuffix,
+    pad,
+    lpad,
+    reshape,
+    flat,
+    repeat,
+    cycle,
+    rerank,
+    reorder,
+    squeeze,
+    elongate,
+    transpose,
+    inflate,
+    intercalate,
+    intersperse,
+    concats,
+    reverses,
+    rotates,
+
+    -- * Sorting
+    sorts,
+    sortsBy,
+    orders,
+    ordersBy,
+
+    -- * Transmission
+    telecasts,
+    transmit,
+
+    -- * Row specializations
+    pattern (:<),
+    cons,
+    uncons,
+    pattern (:>),
+    snoc,
+    unsnoc,
+
+    -- * Shape specializations
     Vector,
-    sequentv,
-
-    -- * Matrix
-
-    --
-    -- Matrix specialisations.
+    vector,
+    vector',
+    iota,
     Matrix,
-    col,
-    row,
-    safeCol,
-    safeRow,
-    mmult,
-    chol,
-    invtri,
+
+    -- * Math
+    uniform,
   )
 where
 
+import Data.Bool
 import Data.Distributive (Distributive (..))
+import Data.Foldable hiding (find, length, minimum)
+import Data.Functor.Classes
 import Data.Functor.Rep
-import Data.Proxy
+import Data.List qualified as List
+import Data.Maybe
 import Data.Vector qualified as V
-import GHC.Exts (IsList (..))
-import GHC.Show (Show (..))
-import GHC.TypeLits
-import NumHask.Array.Dynamic qualified as D
-import NumHask.Array.Shape
-import NumHask.Prelude as P hiding (sequence, toList)
+import Data.Vector.Unboxed qualified as VU
+import Fcf hiding (type (&&), type (+), type (++), type (-))
+import Fcf qualified
+import Fcf.Data.List
+import GHC.Generics
+import GHC.TypeNats
+import NumHask.Algebra.Action (AdditiveAction (..), DivisiveAction (..), MultiplicativeAction (..), SubtractiveAction (..))
+import NumHask.Algebra.Additive (Additive (..), Subtractive (..))
+import NumHask.Algebra.Additive qualified as Add
+import NumHask.Algebra.Lattice (JoinSemiLattice (..), MeetSemiLattice (..))
+import NumHask.Algebra.Metric (Epsilon (..))
+import NumHask.Algebra.Multiplicative (Divisive (..), Multiplicative (..))
+import NumHask.Algebra.Multiplicative qualified as Mult
+import NumHask.Array qualified as A
+import NumHask.Array.Shape hiding (asScalar, asSingleton, concatenate, range, rank, reorder, rerank, rotate, size, squeeze)
+import NumHask.Array.Shape qualified as S
+import NumHask.Array.Sort
+import NumHask.Data.Integral (FromInteger (..))
+import NumHask.Data.Rational (FromRational (..))
+import Prettyprinter hiding (dot, fill)
+import System.Random hiding (uniform)
+import System.Random.Stateful hiding (uniform)
+import Unsafe.Coerce
+import Prelude as P hiding (cycle, drop, fromInteger, fromRational, length, negate, repeat, sequence, take, zipWith, (*), (+), (-), (/))
 
 -- $setup
 --
 -- >>> :m -Prelude
 -- >>> :set -XDataKinds
--- >>> :set -XOverloadedLists
--- >>> :set -XTypeFamilies
--- >>> :set -XFlexibleContexts
--- >>> :set -XRebindableSyntax
--- >>> import NumHask.Prelude
--- >>> import GHC.TypeLits (Nat)
--- >>> import Data.Proxy
+-- >>> :set -Wno-type-defaults
+-- >>> :set -Wno-name-shadowing
+-- >>> import Prelude hiding (cycle, repeat, take, drop, zipWith, length)
+-- >>> import NumHask.Array.Fixed as F
+-- >>> import NumHask.Array.Shape qualified as S
+-- >>> import NumHask.Array.Shape (SNats, Fin (..), Fins (..))
+-- >>> import GHC.TypeNats
+-- >>> import Data.List qualified as List
+-- >>> import Prettyprinter hiding (dot,fill)
 -- >>> import Data.Functor.Rep
--- >>> let s = [1] :: Array ('[] :: [Nat]) Int -- scalar
--- >>> let v = [1,2,3] :: Array '[3] Int       -- vector
--- >>> let t = [0..3] :: Array '[2,2] Int     -- square matrix
--- >>> let m = [0..11] :: Array '[3,4] Int     -- matrix
--- >>> let a = [1..24] :: Array '[2,3,4] Int
+-- >>> s = array [1] :: Array '[] Int
+-- >>> s
+-- [1]
+-- >>> shape s
+-- []
+-- >>> pretty s
+-- 1
+-- >>> let v = range @'[3]
+-- >>> pretty v
+-- [0,1,2]
+-- >>> let m = range @[2,3]
+-- >>> pretty m
+-- [[0,1,2],
+--  [3,4,5]]
+-- >>> a = range @[2,3,4]
+-- >>> a
+-- [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]
+-- >>> pretty a
+-- [[[0,1,2,3],
+--   [4,5,6,7],
+--   [8,9,10,11]],
+--  [[12,13,14,15],
+--   [16,17,18,19],
+--   [20,21,22,23]]]
 
 -- $usage
 --
 -- >>> :set -XDataKinds
--- >>> :set -XOverloadedLists
--- >>> :set -XTypeFamilies
--- >>> :set -XFlexibleContexts
--- >>> :set -XRebindableSyntax
--- >>> import NumHask.Prelude
--- >>> import NumHask.Array.Fixed
--- >>> import GHC.TypeLits (Nat)
--- >>> let s = [1] :: Array ('[] :: [Nat]) Int -- scalar
--- >>> let v = [1,2,3] :: Array '[3] Int       -- vector
--- >>> let m = [0..11] :: Array '[3,4] Int     -- matrix
--- >>> let a = [1..24] :: Array '[2,3,4] Int
-
--- | a multidimensional array with a type-level shape
 --
--- >>> :set -XDataKinds
--- >>> [1..24] :: Array '[2,3,4] Int
--- [[[1, 2, 3, 4],
---   [5, 6, 7, 8],
---   [9, 10, 11, 12]],
---  [[13, 14, 15, 16],
---   [17, 18, 19, 20],
---   [21, 22, 23, 24]]]
+-- Several names used in @numhask-array@ conflict with [Prelude](https://hackage.haskell.org/package/base/docs/Prelude.html):
 --
--- >>> [1,2,3] :: Array '[2,2] Int
--- [[*** Exception: NumHaskException {errorMessage = "shape mismatch"}
-newtype Array s a = Array {unArray :: V.Vector a} deriving (Eq, Ord, Functor, Foldable, Generic, Traversable)
+-- >>> import Prelude hiding (cycle, repeat, take, drop, zipWith, length)
+--
+-- In general, 'Array' functionality is contained in @NumHask.Array.Fixed@ and shape  functionality is contained in @NumHask.Array.Shape@. These two modules also have name clashes and at least one needs to be qualified:
+--
+-- >>> import NumHask.Array.Fixed as F
+-- >>> import NumHask.Array.Shape qualified as S
+--
+-- [@prettyprinter@](https://hackage.haskell.org/package/prettyprinter) is used to prettily render arrays to better visualise shape.
+--
+-- >>> import Prettyprinter hiding (dot,fill)
+--
+-- The 'Representable' class from [@adjunctions@](https://hackage.haskell.org/package/adjunctions) is used heavily by the module.
+--
+-- >>> import Data.Functor.Rep
+--
+-- An important base accounting of 'Array' shape is the singleton types 'SNat' (a type-level 'Natural' or 'Nat') from [GHC.TypeNats](https://hackage.haskell.org/package/base/docs/GHC-TypeNats.html) in base.
+--
+-- >>> import GHC.TypeNats
+--
+-- The [first-class-families](https://hackage.haskell.org/package/first-class-families) library was used to code most of type-level constraint logic.
+--
+-- >>> import Fcf qualified
+--
+-- Examples of arrays:
+--
+-- An array with no dimensions (a scalar).
+--
+-- >>> s = array [1] :: Array '[] Int
+-- >>> s
+-- [1]
+-- >>> shape s
+-- []
+-- >>> pretty s
+-- 1
+--
+-- A single-dimension array (a vector).
+--
+-- >>> let v = range @'[3]
+-- >>> pretty v
+-- [0,1,2]
+--
+-- A two-dimensional array (a matrix).
+--
+-- >>> let m = range @[2,3]
+-- >>> pretty m
+-- [[0,1,2],
+--  [3,4,5]]
+--
+-- An n-dimensional array (n should be finite).
+--
+-- >>> a = range @[2,3,4]
+-- >>> a
+-- [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]
+-- >>> pretty a
+-- [[[0,1,2,3],
+--   [4,5,6,7],
+--   [8,9,10,11]],
+--  [[12,13,14,15],
+--   [16,17,18,19],
+--   [20,21,22,23]]]
+--
+-- Conversion to a dynamic, value-level shaped 'NumHask.Array'
+--
+-- >>> toDynamic a
+-- UnsafeArray [2,3,4] [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]
 
-instance (HasShape s, Show a) => Show (Array s a) where
-  show a = GHC.Show.show (toDynamic a)
+-- | A hyperrectangular (or multidimensional) array with a type-level shape.
+--
+-- >>> array @[2,3,4] @Int [1..24]
+-- [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]
+-- >>> array [1..24] :: Array '[2,3,4] Int
+-- [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]
+-- >>> pretty (array @[2,3,4] @Int [1..24])
+-- [[[1,2,3,4],
+--   [5,6,7,8],
+--   [9,10,11,12]],
+--  [[13,14,15,16],
+--   [17,18,19,20],
+--   [21,22,23,24]]]
+--
+-- >>> array [1,2,3] :: Array '[2,2] Int
+-- *** Exception: Shape Mismatch
+-- ...
+--
+-- In many situations, the use of  [TypeApplication](https://ghc.gitlab.haskell.org/ghc/doc/users_guide/exts/type_applications.html) can lead to a clean coding style.
+--
+-- >>> array @[2,3] @Int [1..6]
+-- [1,2,3,4,5,6]
+--
+-- The main computational entry and exit points are often via 'index' and 'tabulate' with arrays indexed by 'Fins':
+--
+-- >>> index a (S.UnsafeFins [1,2,3])
+-- 23
+--
+-- >>> :t tabulate id :: Array [2,3] (Fins [2,3])
+-- tabulate id :: Array [2,3] (Fins [2,3])
+--   :: Array [2, 3] (Fins [2, 3])
+-- >>> pretty (tabulate id :: Array [2,3] (Fins [2,3]))
+-- [[[0,0],[0,1],[0,2]],
+--  [[1,0],[1,1],[1,2]]]
+type role Array nominal representational
 
-instance
-  (HasShape s) =>
-  Data.Distributive.Distributive (Array s)
-  where
-  distribute = distributeRep
-  {-# INLINE distribute #-}
-
-instance
-  forall s.
-  (HasShape s) =>
-  Representable (Array s)
-  where
-  type Rep (Array s) = [Int]
-
-  tabulate f =
-    Array . V.generate (size s) $ (f . shapen s)
-    where
-      s = shapeVal $ toShape @s
-  {-# INLINE tabulate #-}
-
-  index (Array v) i = V.unsafeIndex v (flatten s i)
-    where
-      s = shapeVal (toShape @s)
-  {-# INLINE index #-}
-
--- * NumHask heirarchy
+newtype Array (s :: [Nat]) a where
+  Array :: V.Vector a -> Array s a
+  deriving stock (Functor, Foldable, Generic, Traversable)
+  deriving newtype (Eq, Eq1, Ord, Ord1, Show, Show1)
 
 instance
   ( Additive a,
-    HasShape s
+    KnownNats s
   ) =>
   Additive (Array s a)
   where
-  (+) = liftR2 (+)
-
-  zero = pureRep zero
+  (+) = zipWith (+)
+  zero = konst zero
 
 instance
   ( Subtractive a,
-    HasShape s
+    KnownNats s
   ) =>
   Subtractive (Array s a)
   where
-  negate = fmapRep negate
+  negate = fmap negate
 
 instance
-  (Multiplicative a) =>
+  ( Multiplicative a,
+    KnownNats s
+  ) =>
   MultiplicativeAction (Array s a)
   where
   type Scalar (Array s a) = a
   (|*) r s = fmap (s *) r
 
-instance (Additive a) => AdditiveAction (Array s a) where
+instance
+  ( Additive a,
+    KnownNats s
+  ) =>
+  AdditiveAction (Array s a)
+  where
   type AdditiveScalar (Array s a) = a
   (|+) r s = fmap (s +) r
 
 instance
-  (Subtractive a) =>
+  ( Subtractive a,
+    KnownNats s
+  ) =>
   SubtractiveAction (Array s a)
   where
   (|-) r s = fmap (\x -> x - s) r
 
 instance
-  (Divisive a) =>
+  ( Divisive a,
+    KnownNats s
+  ) =>
   DivisiveAction (Array s a)
   where
   (|/) r s = fmap (/ s) r
 
-instance (HasShape s, JoinSemiLattice a) => JoinSemiLattice (Array s a) where
-  (\/) = liftR2 (\/)
-
-instance (HasShape s, MeetSemiLattice a) => MeetSemiLattice (Array s a) where
-  (/\) = liftR2 (/\)
-
-instance (HasShape s, Subtractive a, Epsilon a) => Epsilon (Array s a) where
-  epsilon = singleton epsilon
+instance
+  ( KnownNats s,
+    JoinSemiLattice a
+  ) =>
+  JoinSemiLattice (Array s a)
+  where
+  (\/) = zipWith (\/)
 
 instance
-  (HasShape s) =>
-  IsList (Array s a)
+  ( KnownNats s,
+    MeetSemiLattice a
+  ) =>
+  MeetSemiLattice (Array s a)
   where
-  type Item (Array s a) = a
+  (/\) = zipWith (/\)
 
-  fromList l =
-    bool
-      (throw (NumHaskException "shape mismatch"))
-      (Array $ V.fromList l)
-      ((length l == 1 && null ds) || (length l == size ds))
+instance
+  ( KnownNats s,
+    Subtractive a,
+    Epsilon a
+  ) =>
+  Epsilon (Array s a)
+  where
+  epsilon = konst epsilon
+
+instance
+  (FromInteger a) =>
+  FromInteger (Array ('[] :: [Nat]) a)
+  where
+  fromInteger x = toScalar (fromInteger x)
+
+instance
+  (FromRational a) =>
+  FromRational (Array ('[] :: [Nat]) a)
+  where
+  fromRational x = toScalar (fromRational x)
+
+instance (KnownNats s, Show a) => Pretty (Array s a) where
+  pretty = pretty . toDynamic
+
+instance
+  (KnownNats s) =>
+  Data.Distributive.Distributive (Array s)
+  where
+  distribute :: (KnownNats s, Functor f) => f (Array s a) -> Array s (f a)
+  distribute = distributeRep
+  {-# INLINE distribute #-}
+
+instance
+  forall s.
+  (KnownNats s) =>
+  Representable (Array s)
+  where
+  type Rep (Array s) = Fins s
+
+  tabulate f =
+    Array . V.generate (S.size (VU.fromList s)) $ (f . UnsafeFins . VU.toList . S.shapen (VU.fromList s))
     where
-      ds = shapeVal (toShape @s)
+      s = valuesOf @s
+  {-# INLINE tabulate #-}
 
-  toList (Array v) = V.toList v
+  index (Array v) i = V.unsafeIndex v (S.flatten (VU.fromList s) (VU.fromList (fromFins i)))
+    where
+      s = valuesOf @s
+  {-# INLINE index #-}
+
+-- | Conversion to and from a `V.Vector`
+--
+-- Note that conversion of an 'Array' to a vector drops shape information, so that:
+--
+-- > vectorAs . asVector == id
+-- > asVector . vectorAs == 'flat'
+--
+-- >>> asVector (range @[2,3])
+-- [0,1,2,3,4,5]
+--
+-- >>> import Data.Vector qualified as V
+-- >>> vectorAs (V.fromList [0..5]) :: Array [2,3] Int
+-- [0,1,2,3,4,5]
+class FromVector t a | t -> a where
+  asVector :: t -> V.Vector a
+  vectorAs :: V.Vector a -> t
+
+instance FromVector (V.Vector a) a where
+  asVector = id
+  vectorAs = id
+
+instance FromVector [a] a where
+  asVector = V.fromList
+  vectorAs = V.toList
+
+instance FromVector (Array s a) a where
+  asVector (Array v) = v
+  vectorAs v = Array v
+
+-- | Construct an array without shape validation.
+--
+-- >>> unsafeArray [0..4] :: Array [2,3] Int
+-- [0,1,2,3,4]
+unsafeArray :: (KnownNats s, FromVector t a) => t -> Array s a
+unsafeArray (asVector -> v) = Array v
+
+-- | Validate the size and shape of an array.
+--
+-- >>> validate (unsafeArray [0..4] :: Array [2,3] Int)
+-- False
+validate :: (KnownNats s) => Array s a -> Bool
+validate a = size a == V.length (asVector a)
+
+-- | Construct an Array, checking shape.
+--
+-- >>> (safeArray [0..23] :: Maybe (Array [2,3,4] Int)) == Just a
+-- True
+safeArray :: (KnownNats s, FromVector t a) => t -> Maybe (Array s a)
+safeArray v =
+  bool Nothing (Just a) (validate a)
+  where
+    a = unsafeArray v
+
+-- | Construct an Array, throwing an exception on a bad shape.
+--
+-- >>> array [0..22] :: Array [2,3,4] Int
+-- *** Exception: Shape Mismatch
+-- ...
+array :: forall s a t. (KnownNats s, FromVector t a) => t -> Array s a
+array v =
+  fromMaybe (error "Shape Mismatch") (safeArray v)
+
+-- | Unsafely modify an array shape.
+--
+-- >>> pretty (unsafeModifyShape @[3,2] (array @[2,3] @Int [0..5]))
+-- [[0,1],
+--  [2,3],
+--  [4,5]]
+unsafeModifyShape :: forall s' s a. (KnownNats s, KnownNats s') => Array s a -> Array s' a
+unsafeModifyShape a = unsafeArray (asVector a)
+
+-- | Unsafely modify an array vector.
+--
+-- >>> import Data.Vector qualified as V
+-- >>> pretty (unsafeModifyVector (V.map (+1)) (array [0..5] :: Array [2,3] Int))
+-- [[1,2,3],
+--  [4,5,6]]
+unsafeModifyVector :: (KnownNats s) => (FromVector u a) => (FromVector v b) => (u -> v) -> Array s a -> Array s b
+unsafeModifyVector f a = unsafeArray (asVector (f (vectorAs (asVector a))))
+
+-- | Representation of an index into a shape (a type-level [Nat]). 'Dim @0' is commonly thought of as the row of an array.
+type Dim = SNat
+
+-- | Pattern synonym for a 'Dim'
+pattern Dim :: () => (KnownNat n) => SNat n
+pattern Dim = SNat
+
+{-# COMPLETE Dim #-}
+
+-- | Representation of indexes into a shape (a type-level [Nat]). The indexes are dimensions of the shape.
+type Dims = SNats
+
+-- | Pattern synonym for a 'Dims'
+pattern Dims :: () => (KnownNats ns) => SNats ns
+pattern Dims = SNats
+
+{-# COMPLETE Dims #-}
+
+-- | Convert to a dynamic array with shape at the value level.
+--
+-- >>> toDynamic a
+-- UnsafeArray [2,3,4] [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]
+toDynamic :: (KnownNats s) => Array s a -> A.Array a
+toDynamic a = A.array (VU.toList (shape a)) (asVector a)
+
+-- | Use a dynamic array in a fixed context.
+--
+-- >>> import qualified NumHask.Array as A
+-- >>> with (A.range [2,3,4]) show
+-- "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]"
+--
+-- This doesn't work for anything more complex where KnownNats need to be type computed:
+--
+-- >>> :t with (A.range [2,3,4]) (pretty . F.takes (Dims @'[0]) (S.SNats @'[1]))
+-- ...
+--     • Could not deduce ‘S.KnownNats (Fcf.Data.List.Drop_ 1 s)’
+-- ...
+with ::
+  forall a r.
+  A.Array a ->
+  (forall s. (KnownNats s) => Array s a -> r) ->
+  r
+with d f =
+  withSomeSNats (fromIntegral <$> VU.toList (A.shape d)) $ \(SNats :: SNats s) -> withKnownNats (SNats @s) (f (array @s (A.asVector d)))
 
 -- | Get shape of an Array as a value.
 --
 -- >>> shape a
 -- [2,3,4]
-shape :: forall a s. (HasShape s) => Array s a -> [Int]
-shape _ = shapeVal $ toShape @s
+shape :: forall a s. (KnownNats s) => Array s a -> VU.Vector Int
+shape _ = VU.fromList (valuesOf @s)
 {-# INLINE shape #-}
 
--- | convert to a dynamic array with shape at the value level.
-toDynamic :: (HasShape s) => Array s a -> D.Array a
-toDynamic a = D.fromFlatList (shape a) (toList a)
-
--- | Use a dynamic array in a fixed context.
+-- | Get rank of an Array as a value.
 --
--- >>> import qualified NumHask.Array.Dynamic as D
--- >>> with (D.fromFlatList [2,3,4] [1..24]) (selects (Proxy :: Proxy '[0,1]) [1,1] :: Array '[2,3,4] Int -> Array '[4] Int)
--- [17, 18, 19, 20]
-with ::
-  forall a r s.
-  (HasShape s) =>
-  D.Array a ->
-  (Array s a -> r) ->
-  r
-with (D.Array _ v) f = f (Array v)
+-- >>> rank a
+-- 3
+rank :: forall a s. (KnownNats s) => Array s a -> Int
+rank = S.rank . shape
+{-# INLINE rank #-}
 
--- | Takes the top-most elements according to the new dimension.
+-- | Get size of an Array as a value.
 --
--- >>> takes a :: Array '[2,2,3] Int
--- [[[1, 2, 3],
---   [5, 6, 7]],
---  [[13, 14, 15],
---   [17, 18, 19]]]
-takes ::
-  forall s s' a.
-  ( HasShape s,
-    HasShape s'
-  ) =>
-  Array s a ->
-  Array s' a
-takes a = tabulate $ \s -> index a s
+-- >>> size a
+-- 24
+size :: forall a s. (KnownNats s) => Array s a -> Int
+size = S.size . shape
+{-# INLINE size #-}
 
--- | Reshape an array (with the same number of elements).
+-- | Number of rows (first dimension size) in an Array. As a convention, a scalar value is still a single row.
 --
--- >>> reshape a :: Array '[4,3,2] Int
--- [[[1, 2],
---   [3, 4],
---   [5, 6]],
---  [[7, 8],
---   [9, 10],
---   [11, 12]],
---  [[13, 14],
---   [15, 16],
---   [17, 18]],
---  [[19, 20],
---   [21, 22],
---   [23, 24]]]
-reshape ::
-  forall a s s'.
-  ( Size s ~ Size s',
-    HasShape s,
-    HasShape s'
-  ) =>
-  Array s a ->
-  Array s' a
-reshape a = tabulate (index a . shapen s . flatten s')
-  where
-    s = shapeVal (toShape @s)
-    s' = shapeVal (toShape @s')
+-- >>> length a
+-- 2
+-- >>> length (toScalar 0)
+-- 1
+length :: (KnownNats s) => Array s a -> Int
+length a = case VU.toList (shape a) of
+  [] -> 1
+  (x : _) -> x
 
--- | Reverse indices eg transposes the element A/ijk/ to A/kji/.
+-- | Is the Array empty (has zero number of elements).
 --
--- >>> index (transpose a) [1,0,0] == index a [0,0,1]
+-- >>> isNull (array [] :: Array [2,0] ())
 -- True
-transpose :: forall a s. (HasShape s, HasShape (Reverse s)) => Array s a -> Array (Reverse s) a
-transpose a = tabulate (index a . reverse)
+-- >>> isNull (array [4] :: Array '[] Int)
+-- False
+isNull :: (KnownNats s) => Array s a -> Bool
+isNull = (0 ==) . size
 
--- | Indices of an Array.
+-- | Extract an element at an index, unsafely.
 --
--- >>> indices :: Array '[3,3] [Int]
--- [[[0,0], [0,1], [0,2]],
---  [[1,0], [1,1], [1,2]],
---  [[2,0], [2,1], [2,2]]]
-indices :: forall s. (HasShape s) => Array s [Int]
-indices = tabulate id
+-- >>> unsafeIndex a [1,2,3]
+-- 23
+unsafeIndex :: (KnownNats s) => Array s a -> [Int] -> a
+unsafeIndex a xs = index a (UnsafeFins xs)
+
+-- | Extract an element at an index, unsafely.
+--
+-- >>> a ! [1,2,3]
+-- 23
+(!) :: (KnownNats s) => Array s a -> [Int] -> a
+(!) a xs = index a (UnsafeFins xs)
+
+infixl 9 !
+
+-- | Extract an element at an index, safely.
+--
+-- >>> a !? [1,2,3]
+-- Just 23
+-- >>> a !? [2,3,1]
+-- Nothing
+(!?) :: (KnownNats s) => Array s a -> [Int] -> Maybe a
+(!?) a xs = index a <$> safeFins xs
+
+infixl 9 !?
+
+-- | Tabulate unsafely.
+--
+-- >>> :t tabulate @(Array [2,3]) id
+-- tabulate @(Array [2,3]) id :: Array [2, 3] (Fins [2, 3])
+-- >>> :t unsafeTabulate @[2,3] id
+-- unsafeTabulate @[2,3] id :: Array [2, 3] [Int]
+-- >>> pretty $ unsafeTabulate @[2,3] id
+-- [[[0,0],[0,1],[0,2]],
+--  [[1,0],[1,1],[1,2]]]
+unsafeTabulate :: (KnownNats s) => ([Int] -> a) -> Array s a
+unsafeTabulate f = tabulate (f . fromFins)
+
+-- | @backpermute@ is a tabulation where the contents of an array do not need to be accessed, and is thus a fulcrum for leveraging laziness and fusion via the rule:
+--
+-- > backpermute f (backpermute f' a) == backpermute (f . f') a
+--
+-- Many functions in this module are examples of backpermute usage.
+--
+-- >>> pretty $ backpermute @[4,3,2] (UnsafeFins . List.reverse . fromFins) a
+-- [[[0,12],
+--   [4,16],
+--   [8,20]],
+--  [[1,13],
+--   [5,17],
+--   [9,21]],
+--  [[2,14],
+--   [6,18],
+--   [10,22]],
+--  [[3,15],
+--   [7,19],
+--   [11,23]]]
+backpermute :: forall s' s a. (KnownNats s, KnownNats s') => (Fins s' -> Fins s) -> Array s a -> Array s' a
+backpermute f a = tabulate (index a . f)
+{-# INLINEABLE backpermute #-}
+
+{- RULES
+   "backpermute/backpermute" forall f f' (a :: forall a. Array a)). backpermute f (backpermute f' a) == backpermute (f . f') a
+-}
+
+-- | Unsafe backpermute
+--
+-- >>> pretty $ unsafeBackpermute @[4,3,2] List.reverse a
+-- [[[0,12],
+--   [4,16],
+--   [8,20]],
+--  [[1,13],
+--   [5,17],
+--   [9,21]],
+--  [[2,14],
+--   [6,18],
+--   [10,22]],
+--  [[3,15],
+--   [7,19],
+--   [11,23]]]
+unsafeBackpermute :: forall s' s a. (KnownNats s, KnownNats s') => ([Int] -> [Int]) -> Array s a -> Array s' a
+unsafeBackpermute f a = tabulate (index a . UnsafeFins . f . fromFins)
+
+{- RULES
+   "unsafeBackpermute/unsafeBackpermute" forall f f' (a :: forall a. Array a)). unsafeBackpermute f (unsafeBackpermute f' a) == unsafeBackpermute (f . f') a
+-}
+
+-- | Unwrap a scalar.
+--
+-- >>> s = array @'[] @Int [3]
+-- >>> :t fromScalar s
+-- fromScalar s :: Int
+fromScalar :: Array '[] a -> a
+fromScalar a = index a (UnsafeFins [])
+
+-- | Wrap a scalar.
+--
+-- >>> :t toScalar @Int 2
+-- toScalar @Int 2 :: Array '[] Int
+toScalar :: a -> Array '[] a
+toScalar a = Array (V.singleton a)
+
+-- | Is an array a scalar?
+--
+-- >>> isScalar (toScalar (2::Int))
+-- True
+isScalar :: (KnownNats s) => Array s a -> Bool
+isScalar a = rank a == 0
+
+-- | Convert a scalar to being a dimensioned array. Do nothing if not a scalar.
+--
+-- >>> asSingleton (toScalar 4)
+-- [4]
+asSingleton :: (KnownNats s, KnownNats s', s' ~ Eval (AsSingleton s)) => Array s a -> Array s' a
+asSingleton = unsafeModifyShape
+
+-- | Convert an array with shape [1] to being a scalar (Do nothing if not a shape [1] array).
+--
+-- >>> pretty (asScalar (singleton 3))
+-- 3
+asScalar :: (KnownNats s, KnownNats s', s' ~ Eval (AsScalar s)) => Array s a -> Array s' a
+asScalar = unsafeModifyShape
+
+-- | An array with no elements.
+--
+-- >>> toDynamic empty
+-- UnsafeArray [0] []
+empty :: Array '[0] a
+empty = array []
+
+-- | An enumeration of row-major or [lexicographic](https://en.wikipedia.org/wiki/Lexicographic_order) order.
+--
+-- >>> pretty (range :: Array [2,3] Int)
+-- [[0,1,2],
+--  [3,4,5]]
+range :: forall s. (KnownNats s) => Array s Int
+range = tabulate (S.flatten (VU.fromList (valuesOf @s)) . VU.fromList . fromFins)
+
+-- | An enumeration of col-major or [colexicographic](https://en.wikipedia.org/wiki/Lexicographic_order) order.
+--
+-- >>> pretty (corange @[2,3,4])
+-- [[[0,6,12,18],
+--   [2,8,14,20],
+--   [4,10,16,22]],
+--  [[1,7,13,19],
+--   [3,9,15,21],
+--   [5,11,17,23]]]
+corange :: forall s. (KnownNats s) => Array s Int
+corange = tabulate (S.flatten (VU.fromList (List.reverse (valuesOf @s))) . VU.fromList . List.reverse . fromFins)
+
+-- | Indices of an array shape.
+--
+-- >>> pretty $ indices @[3,3]
+-- [[[0,0],[0,1],[0,2]],
+--  [[1,0],[1,1],[1,2]],
+--  [[2,0],[2,1],[2,2]]]
+indices :: (KnownNats s) => Array s [Int]
+indices = tabulate fromFins
 
 -- | The identity array.
 --
--- >>> ident :: Array '[3,2] Int
--- [[1, 0],
---  [0, 1],
---  [0, 0]]
-ident :: forall a s. (HasShape s, Additive a, Multiplicative a) => Array s a
-ident = tabulate (bool zero one . isDiag)
-  where
-    isDiag [] = True
-    isDiag [_] = True
-    isDiag [x, y] = x == y
-    isDiag (x : y : xs) = x == y && isDiag (y : xs)
-
--- | An array of sequential Ints
---
--- >>> sequent :: Array '[3] Int
--- [0, 1, 2]
---
--- >>> sequent :: Array '[3,3] Int
--- [[0, 0, 0],
---  [0, 1, 0],
---  [0, 0, 2]]
-sequent :: forall s. (HasShape s) => Array s Int
-sequent = tabulate go
-  where
-    go [] = zero
-    go [i] = i
-    go (i : js) = bool zero i (all (i ==) js)
-
--- | Extract the diagonal of an array.
---
--- >>> diag (ident :: Array '[3,2] Int)
--- [1, 1]
-diag ::
-  forall a s.
-  ( HasShape s,
-    HasShape '[Minimum s]
-  ) =>
-  Array s a ->
-  Array '[Minimum s] a
-diag a = tabulate go
-  where
-    go [] = throw (NumHaskException "Rank Underflow")
-    go (s' : _) = index a (replicate (length ds) s')
-    ds = shapeVal (toShape @s)
-
--- | Expand the array to form a diagonal array
---
--- >>> undiag ([1,1] :: Array '[2] Int)
--- [[1, 0],
---  [0, 1]]
-undiag ::
-  forall a s.
-  ( HasShape s,
-    Additive a,
-    HasShape ((++) s s)
-  ) =>
-  Array s a ->
-  Array ((++) s s) a
-undiag a = tabulate go
-  where
-    go [] = throw (NumHaskException "Rank Underflow")
-    go xs@(x : xs') = bool zero (index a xs) (all (x ==) xs')
+-- >>> pretty $ ident @[3,3]
+-- [[1,0,0],
+--  [0,1,0],
+--  [0,0,1]]
+ident :: (KnownNats s, Add.Additive a, Mult.Multiplicative a) => Array s a
+ident = tabulate (bool Add.zero Mult.one . S.isDiag . VU.fromList . fromFins)
 
 -- | Create an array composed of a single value.
 --
--- >>> singleton one :: Array '[3,2] Int
--- [[1, 1],
---  [1, 1],
---  [1, 1]]
-singleton :: (HasShape s) => a -> Array s a
-singleton a = tabulate (const a)
+-- >>> pretty $ konst @[3,2] 1
+-- [[1,1],
+--  [1,1],
+--  [1,1]]
+konst :: (KnownNats s) => a -> Array s a
+konst a = tabulate (const a)
 
--- | Select an array along dimensions.
+-- | Create an array of shape [1].
 --
--- >>> let s = selects (Proxy :: Proxy '[0,1]) [1,1] a
--- >>> :t s
--- s :: Array '[4] Int
+-- >>> pretty $ singleton 1
+-- [1]
+singleton :: a -> Array '[1] a
+singleton a = unsafeArray (V.singleton a)
+
+-- | Extract the diagonal of an array.
 --
--- >>> s
--- [17, 18, 19, 20]
-selects ::
-  forall ds s s' a.
-  ( HasShape s,
-    HasShape ds,
-    HasShape s',
-    s' ~ DropIndexes s ds
+-- >>> pretty $ diag (ident @[3,3])
+-- [1,1,1]
+--
+-- In circuit vocabulary this is Δ on indices: the first coordinate is
+-- duplicated across every dimension, identifying the contracting subspace
+-- before the fold (∇) in 'contract'.  See
+-- coffee/loom/numhask-array-circuit-census.md.
+diag ::
+  forall s' a s.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (MinDim s)
   ) =>
-  Proxy ds ->
-  [Int] ->
   Array s a ->
   Array s' a
-selects _ i a = tabulate go
-  where
-    go s = index a (addIndexes s ds i)
-    ds = shapeVal (toShape @ds)
+diag a = unsafeBackpermute (replicate (rank a) . S.getDimL 0) a
 
--- | Select an index /except/ along specified dimensions.
+-- | Expand an array to form a diagonal array
 --
--- >>> let s = selectsExcept (Proxy :: Proxy '[2]) [1,1] a
--- >>> :t s
--- s :: Array '[4] Int
---
--- >>> s
--- [17, 18, 19, 20]
-selectsExcept ::
-  forall ds s s' a.
-  ( HasShape s,
-    HasShape ds,
-    HasShape s',
-    s' ~ TakeIndexes s ds
+-- >>> pretty $ undiag (range @'[3])
+-- [[0,0,0],
+--  [0,1,0],
+--  [0,0,2]]
+undiag ::
+  forall s' a s.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval ((++) s s),
+    Add.Additive a
   ) =>
-  Proxy ds ->
-  [Int] ->
   Array s a ->
   Array s' a
-selectsExcept _ i a = tabulate go
-  where
-    go s = index a (addIndexes i ds s)
-    ds = shapeVal (toShape @ds)
+undiag a = tabulate (\xs -> bool Add.zero (index a (UnsafeFins $ pure $ S.getDimL 0 (fromFins xs))) (S.isDiagL (fromFins xs)))
 
--- | Fold along specified dimensions.
+-- | Zip two arrays at an element level.
 --
--- >>> folds sum (Proxy :: Proxy '[1]) a
--- [68, 100, 132]
-folds ::
-  forall ds st si so a b.
-  ( HasShape st,
-    HasShape ds,
-    HasShape si,
-    HasShape so,
-    si ~ DropIndexes st ds,
-    so ~ TakeIndexes st ds
+-- >>> zipWith (-) v v
+-- [0,0,0]
+zipWith :: (KnownNats s) => (a -> b -> c) -> Array s a -> Array s b -> Array s c
+zipWith f (asVector -> a) (asVector -> b) = unsafeArray (V.zipWith f a b)
+
+-- | Modify a single value at an index.
+--
+-- >>> pretty $ modify (S.UnsafeFins [0,0]) (const 100) (range @[3,2])
+-- [[100,1],
+--  [2,3],
+--  [4,5]]
+modify :: (KnownNats s) => Fins s -> (a -> a) -> Array s a -> Array s a
+modify ds f a = tabulate (\s -> bool id f (s == ds) (index a s))
+
+-- | Maps an index function at element-level.
+--
+-- >>> pretty $ imap (\xs x -> x - sum xs) a
+-- [[[0,0,0,0],
+--   [3,3,3,3],
+--   [6,6,6,6]],
+--  [[11,11,11,11],
+--   [14,14,14,14],
+--   [17,17,17,17]]]
+imap ::
+  (KnownNats s) =>
+  ([Int] -> a -> b) ->
+  Array s a ->
+  Array s b
+imap f a = zipWith f indices a
+
+-- | With a function that takes dimensions and (type-level) parameters, apply the parameters to the initial dimensions. ie
+--
+-- > rowWise f xs = f [0..rank xs - 1] xs
+--
+-- >>> toDynamic $ rowWise indexesT (S.SNats @[1,0]) a
+-- UnsafeArray [4] [12,13,14,15]
+rowWise ::
+  forall a ds s s' xs proxy.
+  ( KnownNats s,
+    KnownNats ds,
+    ds ~ Eval (DimsOf xs)
   ) =>
-  (Array si a -> b) ->
-  Proxy ds ->
-  Array st a ->
-  Array so b
-folds f d a = tabulate go
-  where
-    go s = f (selects d s a)
+  (Dims ds -> proxy xs -> Array s a -> Array s' a) ->
+  proxy xs ->
+  Array s a ->
+  Array s' a
+rowWise f xs a = f (Dims @ds) xs a
 
--- | Extracts dimensions to an outer layer.
+-- | With a function that takes dimensions and (type-level) parameters, apply the parameters to the the last dimensions. ie
 --
--- >>> let e = extracts (Proxy :: Proxy '[1,2]) a
--- >>> :t e
--- e :: Array [3, 4] (Array '[2] Int)
+-- > colWise f xs = f (List.reverse [0 .. (rank a - 1)]) xs
+--
+-- >>> toDynamic $ colWise indexesT (S.SNats @[1,0]) a
+-- UnsafeArray [2] [1,13]
+colWise ::
+  forall a ds s s' xs proxy.
+  ( KnownNats s,
+    KnownNats ds,
+    ds ~ Eval (EndDimsOf xs s)
+  ) =>
+  (Dims ds -> proxy xs -> Array s a -> Array s' a) ->
+  proxy xs ->
+  Array s a ->
+  Array s' a
+colWise f xs a = f (Dims @ds) xs a
+
+-- | Take the top-most elements across the specified dimension.
+--
+-- >>> pretty $ take (Dim @2) (SNat @1) a
+-- [[[0],
+--   [4],
+--   [8]],
+--  [[12],
+--   [16],
+--   [20]]]
+take ::
+  forall d t s s' a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (TakeDim d t s)
+  ) =>
+  Dim d ->
+  SNat t ->
+  Array s a ->
+  Array s' a
+take _ _ a = unsafeBackpermute id a
+
+-- | Take the bottom-most elements across the specified dimension.
+--
+-- >>> pretty $ takeB (Dim @2) (SNat @1) a
+-- [[[3],
+--   [7],
+--   [11]],
+--  [[15],
+--   [19],
+--   [23]]]
+takeB ::
+  forall s s' a d t.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (TakeDim d t s)
+  ) =>
+  Dim d ->
+  SNat t ->
+  Array s a ->
+  Array s' a
+takeB Dim SNat a = unsafeBackpermute (S.modifyDimL (valueOf @d) (\x -> x + S.getDimL (valueOf @d) (VU.toList (shape a)) - (valueOf @t))) a
+
+-- | Drop the top-most elements across the specified dimension.
+--
+-- >>> pretty $ drop (Dim @2) (SNat @1) a
+-- [[[1,2,3],
+--   [5,6,7],
+--   [9,10,11]],
+--  [[13,14,15],
+--   [17,18,19],
+--   [21,22,23]]]
+drop ::
+  forall s s' a d t.
+  ( KnownNats s,
+    KnownNats s',
+    Eval (DropDim d t s) ~ s'
+  ) =>
+  Dim d ->
+  SNat t ->
+  Array s a ->
+  Array s' a
+drop Dim SNat a = unsafeBackpermute (S.modifyDimL (valueOf @d) (\x -> x + valueOf @t)) a
+
+-- | Drop the bottom-most elements across the specified dimension.
+--
+-- >>> pretty $ dropB (Dim @2) (SNat @1) a
+-- [[[0,1,2],
+--   [4,5,6],
+--   [8,9,10]],
+--  [[12,13,14],
+--   [16,17,18],
+--   [20,21,22]]]
+dropB ::
+  forall s s' a d t.
+  ( KnownNats s,
+    KnownNats s',
+    Eval (DropDim d t s) ~ s'
+  ) =>
+  Dim d ->
+  SNat t ->
+  Array s a ->
+  Array s' a
+dropB _ _ a = unsafeBackpermute id a
+
+-- ---------------------------------------------------------------------------
+-- Matrix block functions
+-- ---------------------------------------------------------------------------
+
+-- | Select an index along a dimension.
+--
+-- >>> let s = select (Dim @2) (S.fin @4 3) a
+-- >>> pretty s
+-- [[3,7,11],
+--  [15,19,23]]
+select ::
+  forall d a p s s'.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (DeleteDim d s),
+    p ~ Eval (GetDim d s)
+  ) =>
+  Dim d ->
+  Fin p ->
+  Array s a ->
+  Array s' a
+select Dim p a = unsafeBackpermute (S.insertDimL (valueOf @d) (fromFin p)) a
+
+-- | Insert along a dimension at a position.
+--
+-- >>> pretty $ insert (Dim @2) (UnsafeFin 0) a (konst @[2,3] 0)
+-- [[[0,0,1,2,3],
+--   [0,4,5,6,7],
+--   [0,8,9,10,11]],
+--  [[0,12,13,14,15],
+--   [0,16,17,18,19],
+--   [0,20,21,22,23]]]
+-- >>> toDynamic $ insert (Dim @0) (UnsafeFin 0) (toScalar 1) (toScalar 2)
+-- UnsafeArray [2] [2,1]
+insert ::
+  forall s' s si d p a.
+  ( KnownNats s,
+    KnownNats si,
+    KnownNats s',
+    s' ~ Eval (IncAt d s),
+    p ~ Eval (GetDim d s),
+    True ~ Eval (InsertOk d s si)
+  ) =>
+  Dim d ->
+  Fin p ->
+  Array s a ->
+  Array si a ->
+  Array s' a
+insert Dim i a b = tabulate go
+  where
+    go s
+      | S.getDimL d s' == fromFin i = index b (UnsafeFins (S.deleteDimL d s'))
+      | S.getDimL d s' < fromFin i = index a (UnsafeFins s')
+      | otherwise = index a (UnsafeFins (S.decAtL d s'))
+      where
+        s' = fromFins s
+    d = valueOf @d
+
+-- | Delete along a dimension at a position.
+--
+-- >>> pretty $ delete (Dim @2) (UnsafeFin 3) a
+-- [[[0,1,2],
+--   [4,5,6],
+--   [8,9,10]],
+--  [[12,13,14],
+--   [16,17,18],
+--   [20,21,22]]]
+delete ::
+  forall d s s' p a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (DecAt d s),
+    p ~ 1 + Eval (GetDim d s)
+  ) =>
+  Dim d ->
+  Fin p ->
+  Array s a ->
+  Array s' a
+delete Dim p a = unsafeBackpermute (\s -> bool (S.incAtL d s) s (S.getDimL d s < fromFin p)) a
+  where
+    d = valueOf @d
+
+-- | Insert along a dimension at the end.
+--
+-- >>> pretty $ append (Dim @2) a (konst @[2,3] 0)
+-- [[[0,1,2,3,0],
+--   [4,5,6,7,0],
+--   [8,9,10,11,0]],
+--  [[12,13,14,15,0],
+--   [16,17,18,19,0],
+--   [20,21,22,23,0]]]
+append ::
+  forall a d s si s'.
+  ( KnownNats s,
+    KnownNats si,
+    KnownNats s',
+    s' ~ Eval (IncAt d s),
+    True ~ Eval (InsertOk d s si)
+  ) =>
+  Dim d ->
+  Array s a ->
+  Array si a ->
+  Array s' a
+append (Dim :: Dim d) = insert (Dim @d) (UnsafeFin (S.getDimL (valueOf @d) (valuesOf @s)))
+
+-- | Insert along a dimension at the beginning.
+--
+-- >>> pretty $ prepend (Dim @2) (konst @[2,3] 0) a
+-- [[[0,0,1,2,3],
+--   [0,4,5,6,7],
+--   [0,8,9,10,11]],
+--  [[0,12,13,14,15],
+--   [0,16,17,18,19],
+--   [0,20,21,22,23]]]
+prepend ::
+  forall a d s si s'.
+  ( KnownNats s,
+    KnownNats si,
+    KnownNats s',
+    s' ~ Eval (IncAt d s),
+    True ~ Eval (InsertOk d s si)
+  ) =>
+  Dim d ->
+  Array si a ->
+  Array s a ->
+  Array s' a
+prepend d a b = insert d (UnsafeFin 0) b a
+
+-- | Concatenate along a dimension.
+--
+-- >>> shape $ concatenate (Dim @1) a a
+-- [2,6,4]
+-- >>> toDynamic $ concatenate (Dim @0) (toScalar 1) (toScalar 2)
+-- UnsafeArray [2] [1,2]
+-- >>> toDynamic $ concatenate (Dim @0) (array @'[1] [0]) (array @'[3] [1..3])
+-- UnsafeArray [4] [0,1,2,3]
+concatenate ::
+  forall a s0 s1 d s.
+  ( KnownNats s0,
+    KnownNats s1,
+    KnownNats s,
+    Eval (Concatenate d s0 s1) ~ s
+  ) =>
+  Dim d ->
+  Array s0 a ->
+  Array s1 a ->
+  Array s a
+concatenate Dim a0 a1 = tabulate (go . fromFins)
+  where
+    go s =
+      bool
+        (index a0 (UnsafeFins s))
+        ( index
+            a1
+            ( UnsafeFins $
+                S.insertDimL
+                  d'
+                  (S.getDimL d' s - S.getDimL d' ds0)
+                  (S.deleteDimL d' s)
+            )
+        )
+        (S.getDimL d' s >= S.getDimL d' ds0)
+    ds0 = VU.toList (shape a0)
+    d' = valueOf @d
+
+-- | Combine two arrays as a new dimension of a new array.
+--
+-- >>> pretty $ couple (Dim @0) (array @'[3] [1,2,3]) (array @'[3] @Int [4,5,6])
+-- [[1,2,3],
+--  [4,5,6]]
+-- >>> couple (Dim @0) (toScalar @Int 0) (toScalar 1)
+-- [0,1]
+couple ::
+  forall d a s s' se.
+  ( KnownNat d,
+    KnownNats s,
+    KnownNats s',
+    KnownNats se,
+    s' ~ Eval (Concatenate d se se),
+    se ~ Eval (InsertDim d 1 s)
+  ) =>
+  Dim d ->
+  Array s a ->
+  Array s a ->
+  Array s' a
+couple d a a' = concatenate d (elongate d a) (elongate d a')
+
+-- | Slice along a dimension with the supplied offset & length.
+--
+-- >>> pretty $ slice (Dim @2) (SNat @1) (SNat @2) a
+-- [[[1,2],
+--   [5,6],
+--   [9,10]],
+--  [[13,14],
+--   [17,18],
+--   [21,22]]]
+slice ::
+  forall a d off l s s'.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (SetDim d l s),
+    Eval (SliceOk d off l s) ~ True
+  ) =>
+  Dim d ->
+  SNat off ->
+  SNat l ->
+  Array s a ->
+  Array s' a
+slice Dim SNat _ a = unsafeBackpermute (S.modifyDimL (valueOf @d) (+ (valueOf @off))) a
+
+-- | Rotate an array along a dimension.
+--
+-- >>> pretty $ rotate (Dim @1) 2 a
+-- [[[8,9,10,11],
+--   [0,1,2,3],
+--   [4,5,6,7]],
+--  [[20,21,22,23],
+--   [12,13,14,15],
+--   [16,17,18,19]]]
+rotate ::
+  forall d s a.
+  (KnownNats s) =>
+  Dim d ->
+  Int ->
+  Array s a ->
+  Array s a
+rotate Dim r a = unsafeBackpermute (S.rotateIndexL (valueOf @d) r (VU.toList (shape a))) a
+
+-- * multi-dimensional operators
+
+-- | Across the specified dimensions, takes the top-most elements.
+--
+-- >>> pretty $ takes (Dims @[0,1]) (S.SNats @[1,2]) a
+-- [[[0,1,2,3],
+--   [4,5,6,7]]]
+takes ::
+  forall ds xs s' s a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (SetDims ds xs s)
+  ) =>
+  Dims ds ->
+  SNats xs ->
+  Array s a ->
+  Array s' a
+takes _ _ a = unsafeBackpermute id a
+
+-- | Across the specified dimensions, takes the bottom-most elements.
+--
+-- >>> pretty (takeBs (Dims @[0,1]) (S.SNats @[1,2]) a)
+-- [[[16,17,18,19],
+--   [20,21,22,23]]]
+takeBs ::
+  forall s' s a ds xs.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNats ds,
+    KnownNats xs,
+    s' ~ Eval (SetDims ds xs s)
+  ) =>
+  Dims ds ->
+  SNats xs ->
+  Array s a ->
+  Array s' a
+takeBs _ _ a = unsafeBackpermute (List.zipWith (+) start) a
+  where
+    start = List.zipWith (-) (VU.toList (shape a)) (S.setDimsL (valuesOf @ds) (valuesOf @xs) (VU.toList (shape a)))
+
+-- | Across the specified dimensions, drops the top-most elements.
+--
+-- >>> pretty $ drops (Dims @[0,2]) (S.SNats @[1,3]) a
+-- [[[15],
+--   [19],
+--   [23]]]
+drops ::
+  forall ds xs s' s a.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNats ds,
+    KnownNats xs,
+    s' ~ Eval (DropDims ds xs s)
+  ) =>
+  Dims ds ->
+  SNats xs ->
+  Array s a ->
+  Array s' a
+drops _ _ a = unsafeBackpermute (List.zipWith (+) start) a
+  where
+    start = List.zipWith (-) (valuesOf @s) (valuesOf @s')
+
+-- | Across the specified dimensions, drops the bottom-most elements.
+--
+-- >>> pretty $ dropBs (Dims @[0,2]) (S.SNats @[1,3]) a
+-- [[[0],
+--   [4],
+--   [8]]]
+dropBs ::
+  forall s' s ds xs a.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNats ds,
+    KnownNats xs,
+    s' ~ Eval (DropDims ds xs s)
+  ) =>
+  Dims ds ->
+  SNats xs ->
+  Array s a ->
+  Array s' a
+dropBs _ _ a = unsafeBackpermute id a
+
+-- | Select by dimensions and indexes.
+--
+-- >>> pretty $ indexes (Dims @[0,1]) (S.UnsafeFins [1,1]) a
+-- [16,17,18,19]
+-- >>> F.indexes (S.SNats @'[1]) (S.fins @'[3] [1]) (F.range @[2,3])
+-- [1,4]
+indexes ::
+  forall s' s ds xs a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (DeleteDims ds s),
+    xs ~ Eval (GetDims ds s)
+  ) =>
+  Dims ds ->
+  Fins xs ->
+  Array s a ->
+  Array s' a
+indexes Dims xs a = unsafeBackpermute (S.insertDimsL (valuesOf @ds) (fromFins xs)) a
+
+-- | Select by dimensions and indexes, supplying indexes as a type.
+--
+-- >>> pretty $ indexesT (Dims @[0,1]) (S.SNats @[1,1]) a
+-- [16,17,18,19]
+indexesT ::
+  forall ds xs s s' a.
+  ( KnownNats s,
+    KnownNats ds,
+    KnownNats xs,
+    KnownNats s',
+    s' ~ Eval (DeleteDims ds s),
+    True ~ Eval (IsFins xs =<< GetDims ds s)
+  ) =>
+  Dims ds ->
+  SNats xs ->
+  Array s a ->
+  Array s' a
+indexesT ds _ a = indexes ds (UnsafeFins $ valuesOf @xs) a
+
+-- | Slice along dimensions with the supplied offsets and lengths.
+--
+-- >>> pretty $ slices (Dims @'[2]) (S.SNats @'[1]) (S.SNats @'[2]) a
+-- [[[1,2],
+--   [5,6],
+--   [9,10]],
+--  [[13,14],
+--   [17,18],
+--   [21,22]]]
+slices ::
+  forall a ds ls offs s s'.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNats ds,
+    KnownNats ls,
+    KnownNats offs,
+    Eval (SlicesOk ds offs ls s) ~ True,
+    Eval (SetDims ds ls s) ~ s'
+  ) =>
+  Dims ds ->
+  SNats offs ->
+  SNats ls ->
+  Array s a ->
+  Array s' a
+slices _ _ _ a = unsafeBackpermute (List.zipWith (+) o) a
+  where
+    o = S.setDimsL (valuesOf @ds) (valuesOf @offs) (replicate (rank a) 0)
+
+-- | Select the first element along the supplied dimensions.
+--
+-- >>> pretty $ heads (Dims @[0,2]) a
+-- [0,4,8]
+heads ::
+  forall a ds s s'.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNats ds,
+    s' ~ Eval (DeleteDims ds s)
+  ) =>
+  Dims ds ->
+  Array s a ->
+  Array s' a
+heads ds a = indexes ds (UnsafeFins $ replicate (rankOf @ds) 0) a
+
+-- | Select the last element along the supplied dimensions.
+--
+-- >>> pretty $ lasts (Dims @[0,2]) a
+-- [15,19,23]
+lasts ::
+  forall ds s s' a.
+  ( KnownNats s,
+    KnownNats ds,
+    KnownNats s',
+    s' ~ Eval (DeleteDims ds s)
+  ) =>
+  Dims ds ->
+  Array s a ->
+  Array s' a
+lasts ds a = indexes ds (UnsafeFins lastds) a
+  where
+    lastds = (\i -> S.getDimL i (VU.toList (shape a)) - 1) <$> (valuesOf @ds)
+
+-- | Select the tail elements along the supplied dimensions.
+--
+-- >>> pretty $ tails (Dims @[0,2]) a
+-- [[[13,14,15],
+--   [17,18,19],
+--   [21,22,23]]]
+tails ::
+  forall ds os s s' a ls.
+  ( KnownNats s,
+    KnownNats ds,
+    KnownNats s',
+    KnownNats ls,
+    KnownNats os,
+    Eval (SlicesOk ds os ls s) ~ True,
+    os ~ Eval (Replicate (Eval (Rank ds)) 1),
+    ls ~ Eval (GetLastPositions ds s),
+    s' ~ Eval (SetDims ds ls s)
+  ) =>
+  Dims ds ->
+  Array s a ->
+  Array s' a
+tails ds a = slices ds (SNats @os) (SNats @ls) a
+
+-- | Select the init elements along the supplied dimensions.
+--
+-- >>> pretty $ inits (Dims @[0,2]) a
+-- [[[0,1,2],
+--   [4,5,6],
+--   [8,9,10]]]
+inits ::
+  forall ds os s s' a ls.
+  ( KnownNats s,
+    KnownNats ds,
+    KnownNats s',
+    KnownNats ls,
+    KnownNats os,
+    Eval (SlicesOk ds os ls s) ~ True,
+    os ~ Eval (Replicate (Eval (Rank ds)) 0),
+    ls ~ Eval (GetLastPositions ds s),
+    s' ~ Eval (SetDims ds ls s)
+  ) =>
+  Dims ds ->
+  Array s a ->
+  Array s' a
+inits ds a = slices ds (SNats @os) (SNats @ls) a
+
+-- | Extracts specified dimensions to an outer layer.
+--
+-- >>> :t extracts (Dims @'[0]) (range @[2,3,4])
+-- extracts (Dims @'[0]) (range @[2,3,4])
+--   :: Array '[2] (Array [3, 4] Int)
 extracts ::
   forall ds st si so a.
-  ( HasShape st,
-    HasShape ds,
-    HasShape si,
-    HasShape so,
-    si ~ DropIndexes st ds,
-    so ~ TakeIndexes st ds
+  ( KnownNats st,
+    KnownNats ds,
+    KnownNats si,
+    KnownNats so,
+    si ~ Eval (DeleteDims ds st),
+    so ~ Eval (GetDims ds st)
   ) =>
-  Proxy ds ->
+  Dims ds ->
   Array st a ->
   Array so (Array si a)
-extracts d a = tabulate go
-  where
-    go s = selects d s a
+extracts ds a = tabulate (\s -> indexes ds s a)
 
--- | Extracts /except/ dimensions to an outer layer.
+-- | Reduce along specified dimensions, using the supplied fold.
 --
--- >>> let e = extractsExcept (Proxy :: Proxy '[1,2]) a
--- >>> :t e
--- e :: Array '[2] (Array [3, 4] Int)
-extractsExcept ::
-  forall ds st si so a.
-  ( HasShape st,
-    HasShape ds,
-    HasShape si,
-    HasShape so,
-    so ~ DropIndexes st ds,
-    si ~ TakeIndexes st ds
+-- >>> pretty $ reduces (Dims @'[0]) sum a
+-- [66,210]
+-- >>> pretty $ reduces (Dims @[0,2]) sum a
+-- [[12,15,18,21],
+--  [48,51,54,57]]
+reduces ::
+  forall ds st si so a b.
+  ( KnownNats st,
+    KnownNats ds,
+    KnownNats si,
+    KnownNats so,
+    si ~ Eval (DeleteDims ds st),
+    so ~ Eval (GetDims ds st)
   ) =>
-  Proxy ds ->
+  Dims ds ->
+  (Array si a -> b) ->
   Array st a ->
-  Array so (Array si a)
-extractsExcept d a = tabulate go
-  where
-    go s = selectsExcept d s a
+  Array so b
+reduces ds f a = fmap f (extracts ds a)
 
--- | Join inner and outer dimension layers.
+-- | Join inner and outer dimension layers by supplied dimensions.
 --
--- >>> let e = extracts (Proxy :: Proxy '[1,0]) a
---
--- >>> :t e
--- e :: Array [3, 2] (Array '[4] Int)
---
--- >>> let j = joins (Proxy :: Proxy '[1,0]) e
---
--- >>> :t j
--- j :: Array [2, 3, 4] Int
---
+-- >>> let e = extracts (Dims @[1,0]) a
+-- >>> let j = joins (Dims @[1,0]) e
 -- >>> a == j
 -- True
 joins ::
-  forall ds si st so a.
-  ( HasShape st,
-    HasShape ds,
-    st ~ AddIndexes si ds so,
-    HasShape si,
-    HasShape so
+  forall a ds si so st.
+  ( KnownNats ds,
+    KnownNats st,
+    KnownNats si,
+    KnownNats so,
+    Eval (InsertDims ds so si) ~ st
   ) =>
-  Proxy ds ->
+  Dims ds ->
   Array so (Array si a) ->
   Array st a
 joins _ a = tabulate go
   where
-    go s = index (index a (takeIndexes s ds)) (dropIndexes s ds)
-    ds = shapeVal (toShape @ds)
+    go s = index (index a (UnsafeFins $ S.getDimsL (valuesOf @ds) (fromFins s))) (UnsafeFins $ S.deleteDimsL (valuesOf @ds) (fromFins s))
+
+-- | Join inner and outer dimension layers in outer dimension order.
+--
+-- >>> a == join (extracts (Dims @[0,1]) a)
+-- True
+join ::
+  forall a si so st ds.
+  ( KnownNats st,
+    KnownNats si,
+    KnownNats so,
+    KnownNats ds,
+    ds ~ Eval (DimsOf so),
+    st ~ Eval (InsertDims ds so si)
+  ) =>
+  Array so (Array si a) ->
+  Array st a
+join a = joins (SNats @ds) a
+
+-- | Traverse along specified dimensions.
+--
+-- >>> traverses (Dims @'[1]) print (range @[2,3])
+-- 0
+-- 3
+-- 1
+-- 4
+-- 2
+-- 5
+-- [(),(),(),(),(),()]
+traverses ::
+  ( Applicative f,
+    KnownNats s,
+    KnownNats si,
+    KnownNats so,
+    si ~ Eval (GetDims ds s),
+    so ~ Eval (DeleteDims ds s),
+    s ~ Eval (InsertDims ds si so)
+  ) =>
+  Dims ds ->
+  (a -> f b) ->
+  Array s a ->
+  f (Array s b)
+traverses (Dims :: Dims ds) f a = joins (SNats @ds) <$> traverse (traverse f) (extracts (Dims :: Dims ds) a)
 
 -- | Maps a function along specified dimensions.
 --
--- >>> :t maps (transpose) (Proxy :: Proxy '[1]) a
--- maps (transpose) (Proxy :: Proxy '[1]) a :: Array [4, 3, 2] Int
+-- >>> pretty $ maps (Dims @'[1]) transpose a
+-- [[[0,12],
+--   [4,16],
+--   [8,20]],
+--  [[1,13],
+--   [5,17],
+--   [9,21]],
+--  [[2,14],
+--   [6,18],
+--   [10,22]],
+--  [[3,15],
+--   [7,19],
+--   [11,23]]]
 maps ::
-  forall ds st st' si si' so a b.
-  ( HasShape st,
-    HasShape st',
-    HasShape ds,
-    HasShape si,
-    HasShape si',
-    HasShape so,
-    si ~ DropIndexes st ds,
-    so ~ TakeIndexes st ds,
-    st' ~ AddIndexes si' ds so,
-    st ~ AddIndexes si ds so
+  forall ds s s' si si' so a b.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNats si,
+    KnownNats si',
+    KnownNats so,
+    si ~ Eval (DeleteDims ds s),
+    so ~ Eval (GetDims ds s),
+    s' ~ Eval (InsertDims ds so si'),
+    s ~ Eval (InsertDims ds so si)
   ) =>
+  Dims ds ->
   (Array si a -> Array si' b) ->
-  Proxy ds ->
+  Array s a ->
+  Array s' b
+maps SNats f a = joins (SNats @ds) (fmap f (extracts (SNats @ds) a))
+
+-- | Filters along specified dimensions (which are flattened as a dynamic array).
+--
+-- >>> pretty $ filters (Dims @[0,1]) (any ((==0) . (`mod` 7))) a
+-- [[0,1,2,3],[4,5,6,7],[12,13,14,15],[20,21,22,23]]
+filters ::
+  forall ds si so a.
+  ( KnownNats si,
+    KnownNats so,
+    si ~ Eval (DeleteDims ds so),
+    KnownNats (Eval (GetDims ds so))
+  ) =>
+  Dims ds ->
+  (Array si a -> Bool) ->
+  Array so a ->
+  A.Array (Array si a)
+filters Dims p a = A.asArray $ V.filter p $ asVector (extracts (Dims @ds) a)
+
+-- | Zips two arrays with a function along specified dimensions.
+--
+-- >>> pretty $ zips (Dims @[0,1]) (zipWith (,)) a (reverses (Dims @'[0]) a)
+-- [[[(0,12),(1,13),(2,14),(3,15)],
+--   [(4,16),(5,17),(6,18),(7,19)],
+--   [(8,20),(9,21),(10,22),(11,23)]],
+--  [[(12,0),(13,1),(14,2),(15,3)],
+--   [(16,4),(17,5),(18,6),(19,7)],
+--   [(20,8),(21,9),(22,10),(23,11)]]]
+zips ::
+  forall ds s s' si si' so a b c.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNats si,
+    KnownNats si',
+    KnownNats so,
+    si ~ Eval (DeleteDims ds s),
+    so ~ Eval (GetDims ds s),
+    s' ~ Eval (InsertDims ds so si'),
+    s ~ Eval (InsertDims ds so si)
+  ) =>
+  Dims ds ->
+  (Array si a -> Array si b -> Array si' c) ->
+  Array s a ->
+  Array s b ->
+  Array s' c
+zips SNats f a b = joins (Dims @ds) (zipWith f (extracts (Dims @ds) a) (extracts (Dims @ds) b))
+
+-- | Modify using the supplied function along dimensions and positions.
+--
+-- >>> pretty $ modifies (fmap (100+)) (Dims @'[2]) (S.UnsafeFins [0]) a
+-- [[[100,1,2,3],
+--   [104,5,6,7],
+--   [108,9,10,11]],
+--  [[112,13,14,15],
+--   [116,17,18,19],
+--   [120,21,22,23]]]
+modifies ::
+  forall a si s ds so.
+  ( KnownNats s,
+    KnownNats si,
+    KnownNats so,
+    si ~ Eval (DeleteDims ds s),
+    so ~ Eval (GetDims ds s),
+    s ~ Eval (InsertDims ds so si)
+  ) =>
+  (Array si a -> Array si a) ->
+  Dims ds ->
+  Fins so ->
+  Array s a ->
+  Array s a
+modifies f SNats ps a = joins (Dims @ds) $ modify ps f (extracts (Dims @ds) a)
+
+-- | Apply a binary function between successive slices, across dimensions and lags.
+--
+-- >>> pretty $ diffs (Dims @'[1]) (S.SNats @'[1]) (zipWith (-)) a
+-- [[[4,4,4,4],
+--   [4,4,4,4]],
+--  [[4,4,4,4],
+--   [4,4,4,4]]]
+diffs ::
+  forall a b ds ls si si' st st' so postDrop.
+  ( KnownNats ls,
+    KnownNats si,
+    KnownNats si',
+    KnownNats st,
+    KnownNats st',
+    KnownNats so,
+    KnownNats postDrop,
+    si ~ Eval (DeleteDims ds postDrop),
+    so ~ Eval (GetDims ds postDrop),
+    st' ~ Eval (InsertDims ds so si'),
+    postDrop ~ Eval (InsertDims ds so si),
+    postDrop ~ Eval (DropDims ds ls st)
+  ) =>
+  Dims ds ->
+  SNats ls ->
+  (Array si a -> Array si a -> Array si' b) ->
   Array st a ->
   Array st' b
-maps f d a = joins d (fmapRep f (extracts d a))
-
--- | Concatenate along a dimension.
---
--- >>> :t concatenate (Proxy :: Proxy 1) a a
--- concatenate (Proxy :: Proxy 1) a a :: Array [2, 6, 4] Int
-concatenate ::
-  forall a s0 s1 d s.
-  ( CheckConcatenate d s0 s1 s,
-    Concatenate d s0 s1 ~ s,
-    HasShape s0,
-    HasShape s1,
-    HasShape s,
-    KnownNat d
-  ) =>
-  Proxy d ->
-  Array s0 a ->
-  Array s1 a ->
-  Array s a
-concatenate _ s0 s1 = tabulate go
-  where
-    go s =
-      bool
-        (index s0 s)
-        ( index
-            s1
-            ( addIndex
-                (dropIndex s d)
-                d
-                ((s !! d) - (ds0 !! d))
-            )
-        )
-        ((s !! d) >= (ds0 !! d))
-    ds0 = shapeVal (toShape @s0)
-    d = fromIntegral $ natVal @d Proxy
-
--- | Insert along a dimension at a position.
---
--- >>> insert (Proxy :: Proxy 2) (Proxy :: Proxy 0) a ([100..105])
--- [[[100, 1, 2, 3, 4],
---   [101, 5, 6, 7, 8],
---   [102, 9, 10, 11, 12]],
---  [[103, 13, 14, 15, 16],
---   [104, 17, 18, 19, 20],
---   [105, 21, 22, 23, 24]]]
-insert ::
-  forall a s s' d i.
-  ( DropIndex s d ~ s',
-    CheckInsert d i s,
-    KnownNat i,
-    KnownNat d,
-    HasShape s,
-    HasShape s',
-    HasShape (Insert d s)
-  ) =>
-  Proxy d ->
-  Proxy i ->
-  Array s a ->
-  Array s' a ->
-  Array (Insert d s) a
-insert _ _ a b = tabulate go
-  where
-    go s
-      | s !! d == i = index b (dropIndex s d)
-      | s !! d < i = index a s
-      | otherwise = index a (decAt d s)
-    d = fromIntegral $ natVal @d Proxy
-    i = fromIntegral $ natVal @i Proxy
-
--- | Insert along a dimension at the end.
---
--- >>>  :t append (Proxy :: Proxy 0) a
--- append (Proxy :: Proxy 0) a
---   :: Array [3, 4] Int -> Array [3, 3, 4] Int
-append ::
-  forall a d s s'.
-  ( DropIndex s d ~ s',
-    CheckInsert d (Dimension s d - 1) s,
-    KnownNat (Dimension s d - 1),
-    KnownNat d,
-    HasShape s,
-    HasShape s',
-    HasShape (Insert d s)
-  ) =>
-  Proxy d ->
-  Array s a ->
-  Array s' a ->
-  Array (Insert d s) a
-append d = insert d (Proxy :: Proxy (Dimension s d - 1))
-
--- | Change the order of dimensions.
---
--- >>> let r = reorder (Proxy :: Proxy '[2,0,1]) a
--- >>> :t r
--- r :: Array [4, 2, 3] Int
-reorder ::
-  forall a ds s.
-  ( HasShape ds,
-    HasShape s,
-    HasShape (Reorder s ds),
-    CheckReorder ds s
-  ) =>
-  Proxy ds ->
-  Array s a ->
-  Array (Reorder s ds) a
-reorder _ a = tabulate go
-  where
-    go s = index a (addIndexes [] ds s)
-    ds = shapeVal (toShape @ds)
+diffs SNats xs f a = zips (Dims @ds) f (drops (Dims @ds) xs a) (dropBs (Dims @ds) xs a)
 
 -- | Product two arrays using the supplied binary function.
 --
 -- For context, if the function is multiply, and the arrays are tensors,
--- then this can be interpreted as a tensor product.
---
--- < https://en.wikipedia.org/wiki/Tensor_product>
---
--- The concept of a tensor product is a dense crossroad, and a complete treatment is elsewhere.  To quote:
+-- then this can be interpreted as a [tensor product](https://en.wikipedia.org/wiki/Tensor_product).
+-- The concept of a tensor product is a dense crossroad, and a complete treatment is elsewhere.  To quote the wiki article:
 --
 -- ... the tensor product can be extended to other categories of mathematical objects in addition to vector spaces, such as to matrices, tensors, algebras, topological vector spaces, and modules. In each such case the tensor product is characterized by a similar universal property: it is the freest bilinear operation. The general concept of a "tensor product" is captured by monoidal categories; that is, the class of all things that have a tensor product is a monoidal category.
 --
--- >>> expand (*) v v
--- [[1, 2, 3],
---  [2, 4, 6],
---  [3, 6, 9]]
+-- >>> x = array [1,2,3] :: Array '[3] Int
+-- >>> pretty $ expand (*) x x
+-- [[1,2,3],
+--  [2,4,6],
+--  [3,6,9]]
 --
 -- Alternatively, expand can be understood as representing the permutation of element pairs of two arrays, so like the Applicative List instance.
 --
--- >>> i2 = indices :: Array '[2,2] [Int]
--- >>> expand (,) i2 i2
--- [[[[([0,0],[0,0]), ([0,0],[0,1])],
---    [([0,0],[1,0]), ([0,0],[1,1])]],
---   [[([0,1],[0,0]), ([0,1],[0,1])],
---    [([0,1],[1,0]), ([0,1],[1,1])]]],
---  [[[([1,0],[0,0]), ([1,0],[0,1])],
---    [([1,0],[1,0]), ([1,0],[1,1])]],
---   [[([1,1],[0,0]), ([1,1],[0,1])],
---    [([1,1],[1,0]), ([1,1],[1,1])]]]]
+-- >>> i2 = indices @[2,2]
+-- >>> pretty $ expand (,) i2 i2
+-- [[[[([0,0],[0,0]),([0,0],[0,1])],
+--    [([0,0],[1,0]),([0,0],[1,1])]],
+--   [[([0,1],[0,0]),([0,1],[0,1])],
+--    [([0,1],[1,0]),([0,1],[1,1])]]],
+--  [[[([1,0],[0,0]),([1,0],[0,1])],
+--    [([1,0],[1,0]),([1,0],[1,1])]],
+--   [[([1,1],[0,0]),([1,1],[0,1])],
+--    [([1,1],[1,0]),([1,1],[1,1])]]]]
+--
+-- Conceptually this is the tensor (⊗) product of arrays: the two operands are
+-- placed on disjoint regions of the output shape @sa ++ sb@.  'coexpand' is the
+-- same product with the operand order swapped, and 'prod' is the fused
+-- multiplicative-disjunction (⅋) form of contraction.
 expand ::
-  forall s s' a b c.
-  ( HasShape s,
-    HasShape s',
-    HasShape ((++) s s')
+  forall sc sa sb a b c.
+  ( KnownNats sa,
+    KnownNats sb,
+    KnownNats sc,
+    sc ~ Eval ((++) sa sb)
   ) =>
   (a -> b -> c) ->
-  Array s a ->
-  Array s' b ->
-  Array ((++) s s') c
-expand f a b = tabulate (\i -> f (index a (take r i)) (index b (drop r i)))
+  Array sa a ->
+  Array sb b ->
+  Array sc c
+expand f a b = tabulate (\i -> f (index a (UnsafeFins $ List.take r (fromFins i))) (index b (UnsafeFins $ List.drop r (fromFins i))))
   where
-    r = rank (shape a)
+    r = rank a
 
 -- | Like expand, but permutes the first array first, rather than the second.
 --
--- >>> expand (,) v (v |+ 3)
--- [[(1,4), (1,5), (1,6)],
---  [(2,4), (2,5), (2,6)],
---  [(3,4), (3,5), (3,6)]]
+-- >>> pretty $ expand (,) v (fmap (+3) v)
+-- [[(0,3),(0,4),(0,5)],
+--  [(1,3),(1,4),(1,5)],
+--  [(2,3),(2,4),(2,5)]]
 --
--- >>> expandr (,) v (v |+ 3)
--- [[(1,4), (2,4), (3,4)],
---  [(1,5), (2,5), (3,5)],
---  [(1,6), (2,6), (3,6)]]
-expandr ::
-  forall s s' a b c.
-  ( HasShape s,
-    HasShape s',
-    HasShape ((++) s s')
+-- >>> pretty $ coexpand (,) v (fmap (+3) v)
+-- [[(0,3),(1,3),(2,3)],
+--  [(0,4),(1,4),(2,4)],
+--  [(0,5),(1,5),(2,5)]]
+--
+-- This is the bias-swapped twin of 'expand': the output shape is @sb ++ sa@,
+-- so the first array's axes occupy the suffix of the product shape rather
+-- than the prefix.  Equivalently, it is @expand@ followed by the block-swap
+-- permutation that exchanges the two operand shapes.  Conceptually this is the
+-- tensor (⊗) product with the opposite scheduling order.
+coexpand ::
+  forall sc sa sb a b c.
+  ( KnownNats sa,
+    KnownNats sb,
+    KnownNats sc,
+    sc ~ Eval ((++) sb sa)
   ) =>
   (a -> b -> c) ->
-  Array s a ->
-  Array s' b ->
-  Array ((++) s s') c
-expandr f a b = tabulate (\i -> f (index a (drop r i)) (index b (take r i)))
+  Array sa a ->
+  Array sb b ->
+  Array sc c
+coexpand f a b = tabulate (\i -> f (index a (UnsafeFins $ List.drop rb (fromFins i))) (index b (UnsafeFins $ List.take rb (fromFins i))))
   where
-    r = rank (shape a)
-
--- | Apply an array of functions to each array of values.
---
--- This is in the spirit of the applicative functor operation (\<*\>).
---
--- > expand f a b == apply (fmap f a) b
---
--- >>> apply ((*) <$> v) v
--- [[1, 2, 3],
---  [2, 4, 6],
---  [3, 6, 9]]
---
--- Fixed Arrays can't be applicative functors because the changes in shape are reflected in the types.
---
--- > :t apply
--- > apply
--- >   :: (HasShape s, HasShape s', HasShape (s ++ s')) =>
--- >      Array s (a -> b) -> Array s' a -> Array (s ++ s') b
--- > :t (<*>)
--- > (<*>) :: Applicative f => f (a -> b) -> f a -> f b
---
--- >>> let b = [1..6] :: Array '[2,3] Int
--- >>> contract sum (Proxy :: Proxy '[1,2]) (apply (fmap (*) b) (transpose b))
--- [[14, 32],
---  [32, 77]]
-apply ::
-  forall s s' a b.
-  ( HasShape s,
-    HasShape s',
-    HasShape ((++) s s')
-  ) =>
-  Array s (a -> b) ->
-  Array s' a ->
-  Array ((++) s s') b
-apply f a = tabulate (\i -> index f (take r i) (index a (drop r i)))
-  where
-    r = rank (shape f)
+    rb = rank b
 
 -- | Contract an array by applying the supplied (folding) function on diagonal elements of the dimensions.
 --
--- This generalises a tensor contraction by allowing the number of contracting diagonals to be other than 2, and allowing a binary operator other than multiplication.
+-- This generalises a tensor contraction by allowing the number of contracting diagonals to be other than 2.
 --
--- >>> let b = [1..6] :: Array '[2,3] Int
--- >>> contract sum (Proxy :: Proxy '[1,2]) (expand (*) b (transpose b))
--- [[14, 32],
---  [32, 77]]
+-- The implementation is Δ on indices followed by ∇ on values: 'extracts' and
+-- 'diag' duplicate the shared index across the contracting dimensions, and
+-- the supplied folding function eliminates that channel.  'prod' is the fused
+-- multiplicative-disjunction (⅋) form of the same cycle.
+--
+--
+-- >>> pretty $ contract (Dims @[1,2]) sum (expand (*) m (transpose m))
+-- [[5,14],
+--  [14,50]]
 contract ::
-  forall a b s ss s' ds.
-  ( KnownNat (Minimum (TakeIndexes s ds)),
-    HasShape (TakeIndexes s ds),
-    HasShape s,
-    HasShape ds,
-    HasShape ss,
-    HasShape s',
-    s' ~ DropIndexes s ds,
-    ss ~ '[Minimum (TakeIndexes s ds)]
+  forall a b s ss se s' ds ds'.
+  ( KnownNats se,
+    se ~ Eval (DeleteDims ds' s),
+    KnownNats ds',
+    KnownNats s,
+    KnownNats ss,
+    KnownNats s',
+    s' ~ Eval (GetDims ds' s),
+    ss ~ Eval (MinDim se),
+    ds' ~ Eval (ExceptDims ds s)
   ) =>
+  Dims ds ->
   (Array ss a -> b) ->
-  Proxy ds ->
   Array s a ->
   Array s' b
-contract f xs a = f . diag <$> extractsExcept xs a
+contract SNats f a = f . diag <$> extracts (Dims @ds') a
+
+-- | Expand two arrays and then contract the result using the supplied matching dimensions.
+--
+-- >>> pretty $ prod (Dims @'[1]) (Dims @'[0]) sum (*) (range @[2,3]) (range @[3,2])
+-- [[10,13],
+--  [28,40]]
+--
+-- With full laziness, this computation would be equivalent to:
+--
+-- > f . diag <$> extracts (Dims @ds') (expand g a b)
+--
+-- Conceptually this is the fused multiplicative-disjunction (⅋) form of
+-- contraction: the two arrays share the contracting index @si@ without
+-- materialising the @s0 ++ s1@ outer product.  The per-side dimension arguments
+-- are the alignment schedule that identifies the shared axis.
+prod ::
+  forall a b c d s0 s1 so0 so1 si st ds0 ds1.
+  ( KnownNats so0,
+    KnownNats so1,
+    KnownNats si,
+    KnownNats s0,
+    KnownNats s1,
+    KnownNats st,
+    KnownNats ds0,
+    KnownNats ds1,
+    so0 ~ Eval (DeleteDims ds0 s0),
+    so1 ~ Eval (DeleteDims ds1 s1),
+    si ~ Eval (GetDims ds0 s0),
+    si ~ Eval (GetDims ds1 s1),
+    st ~ Eval ((++) so0 so1)
+  ) =>
+  Dims ds0 ->
+  Dims ds1 ->
+  (Array si c -> d) ->
+  (a -> b -> c) ->
+  Array s0 a ->
+  Array s1 b ->
+  Array st d
+prod SNats SNats g f a b = unsafeTabulate (\so -> g $ unsafeTabulate (\si -> f (unsafeIndex a (S.insertDimsL (valuesOf @ds0) si (List.take sp so))) (unsafeIndex b (S.insertDimsL (valuesOf @ds1) si (List.drop sp so)))))
+  where
+    sp = rank a - rankOf @ds0
 
 -- | A generalisation of a dot operation, which is a multiplicative expansion of two arrays and sum contraction along the middle two dimensions.
 --
 -- matrix multiplication
 --
--- >>> let b = [1..6] :: Array '[2,3] Int
--- >>> dot sum (*) b (transpose b)
--- [[14, 32],
---  [32, 77]]
+-- >>> pretty $ dot sum (*) m (transpose m)
+-- [[5,14],
+--  [14,50]]
 --
 -- inner product
 --
--- >>> let v = [1..3] :: Array '[3] Int
--- >>> :t dot sum (*) v v
--- dot sum (*) v v :: Array '[] Int
---
--- >>> dot sum (*) v v
--- 14
+-- >>> pretty $ dot sum (*) v v
+-- 5
 --
 -- matrix-vector multiplication
--- (Note how the vector doesn't need to be converted to a row or column vector)
+-- Note that an Array with shape [3] is neither a row vector nor column vector.
 --
--- >>> dot sum (*) v b
--- [9, 12, 15]
+-- >>> pretty $ dot sum (*) v (transpose m)
+-- [5,14]
 --
--- >>> dot sum (*) b v
--- [14, 32]
+-- >>> pretty $ dot sum (*) m v
+-- [5,14]
 --
--- Array elements don't have to be numbers:
---
--- >>> x1 = (show <$> [1..4]) :: Array '[2,2] String
--- >>> x2 = (show <$> [5..8]) :: Array '[2,2] String
--- >>> x1
--- [["1", "2"],
---  ["3", "4"]]
---
--- >>> x2
--- [["5", "6"],
---  ["7", "8"]]
---
--- >>> import Data.List (intercalate)
--- >>> dot (intercalate "+" . toList) (\a b -> a <> "*" <> b) x1 x2
--- [["1*5+2*7", "1*6+2*8"],
---  ["3*5+4*7", "3*6+4*8"]]
---
--- 'dot' allows operation on mis-shaped matrices. The algorithm ignores excess positions within the contracting dimension(s):
---
--- >>> let m23 = [1..6] :: Array '[2,3] Int
--- >>> let m12 = [1,2] :: Array '[1,2] Int
--- >>> shape $ dot sum (*) m23 m12
--- [2,2]
---
--- Find instances of a vector in a matrix
---
--- >>> let cs = fromList ("abacbaab" :: [Char]) :: Array '[4,2] Char
--- >>> let v = fromList ("ab" :: [Char]) :: Vector 2 Char
--- >>> dot (all id) (==) cs v
--- [True, False, False, True]
+-- Conceptually this is 'prod' with the canonical contracting dimensions: the
+-- last axis of the first array and the first axis of the second.  It is the
+-- inner/tensor/dot product in the fused ⅋ form.
 dot ::
-  forall a b c d sa sb s' ss se.
-  ( HasShape sa,
-    HasShape sb,
-    HasShape (sa ++ sb),
-    se ~ TakeIndexes (sa ++ sb) '[Rank sa - 1, Rank sa],
-    HasShape se,
-    KnownNat (Minimum se),
-    KnownNat (Rank sa - 1),
-    KnownNat (Rank sa),
-    ss ~ '[Minimum se],
-    HasShape ss,
-    s' ~ DropIndexes (sa ++ sb) '[Rank sa - 1, Rank sa],
-    HasShape s'
+  forall a b c d ds0 ds1 s0 s1 so0 so1 st si.
+  ( KnownNats s0,
+    KnownNats s1,
+    KnownNats ds0,
+    KnownNats ds1,
+    KnownNats so0,
+    KnownNats so1,
+    KnownNats st,
+    KnownNats si,
+    so0 ~ Eval (DeleteDims ds0 s0),
+    so1 ~ Eval (DeleteDims ds1 s1),
+    si ~ Eval (GetDims ds0 s0),
+    si ~ Eval (GetDims ds1 s1),
+    st ~ Eval ((++) so0 so1),
+    ds0 ~ '[Eval ((Fcf.-) (Eval (Rank s0)) 1)],
+    ds1 ~ '[0]
   ) =>
-  (Array ss c -> d) ->
+  (Array si c -> d) ->
   (a -> b -> c) ->
-  Array sa a ->
-  Array sb b ->
-  Array s' d
-dot f g a b = contract f (Proxy :: Proxy '[Rank sa - 1, Rank sa]) (expand g a b)
+  Array s0 a ->
+  Array s1 b ->
+  Array st d
+dot f g a b = prod (Dims @ds0) (Dims @ds1) f g a b
 
 -- | Array multiplication.
 --
 -- matrix multiplication
 --
--- >>> let b = [1..6] :: Array '[2,3] Int
--- >>> mult b (transpose b)
--- [[14, 32],
---  [32, 77]]
+-- >>> pretty $ mult m (transpose m)
+-- [[5,14],
+--  [14,50]]
 --
 -- inner product
 --
--- >>> let v = [1..3] :: Array '[3] Int
--- >>> :t mult v v
--- mult v v :: Array '[] Int
---
--- >>> mult v v
--- 14
+-- >>> pretty $ mult v v
+-- 5
 --
 -- matrix-vector multiplication
 --
--- >>> mult v b
--- [9, 12, 15]
+-- >>> pretty $ mult v (transpose m)
+-- [5,14]
 --
--- >>> mult b v
--- [14, 32]
+-- >>> pretty $ mult m v
+-- [5,14]
 mult ::
-  forall a sa sb s' ss se.
-  ( Additive a,
-    Multiplicative a,
-    HasShape sa,
-    HasShape sb,
-    HasShape (sa ++ sb),
-    se ~ TakeIndexes (sa ++ sb) '[Rank sa - 1, Rank sa],
-    HasShape se,
-    KnownNat (Minimum se),
-    KnownNat (Rank sa - 1),
-    KnownNat (Rank sa),
-    ss ~ '[Minimum se],
-    HasShape ss,
-    s' ~ DropIndexes (sa ++ sb) '[Rank sa - 1, Rank sa],
-    HasShape s'
+  forall a ds0 ds1 s0 s1 so0 so1 st si.
+  ( Add.Additive a,
+    Mult.Multiplicative a,
+    KnownNats s0,
+    KnownNats s1,
+    KnownNats ds0,
+    KnownNats ds1,
+    KnownNats so0,
+    KnownNats so1,
+    KnownNats st,
+    KnownNats si,
+    so0 ~ Eval (DeleteDims ds0 s0),
+    so1 ~ Eval (DeleteDims ds1 s1),
+    si ~ Eval (GetDims ds0 s0),
+    si ~ Eval (GetDims ds1 s1),
+    st ~ Eval ((++) so0 so1),
+    ds0 ~ '[Eval ((Fcf.-) (Eval (Rank s0)) 1)],
+    ds1 ~ '[0]
   ) =>
-  Array sa a ->
-  Array sb a ->
-  Array s' a
-mult = dot sum (*)
+  Array s0 a ->
+  Array s1 a ->
+  Array st a
+mult = dot (foldr (Add.+) Add.zero) (Mult.*)
 
--- | Select elements along positions in every dimension.
+-- | @windows xs@ are xs-sized windows of an array.
 --
--- >>> let s = slice (Proxy :: Proxy '[[0,1],[0,2],[1,2]]) a
--- >>> :t s
--- s :: Array [2, 2, 2] Int
+-- Conceptually this is a schedule morphism on the index category: the window
+-- position and the intra-window offset are two index streams that share the
+-- underlying data array, and 'NumHask.Array.Shape.indexWindowsL' is the schedule that
+-- fuses them back into a single index.
 --
--- >>> s
--- [[[2, 3],
---   [10, 11]],
---  [[14, 15],
---   [22, 23]]]
---
--- >>> let s = squeeze $ slice (Proxy :: Proxy '[ '[0], '[0], '[0]]) a
--- >>> :t s
--- s :: Array '[] Int
---
--- >>> s
--- 1
-slice ::
-  forall (pss :: [[Nat]]) s s' a.
-  ( HasShape s,
-    HasShape s',
-    KnownNatss pss,
-    KnownNat (Rank pss),
-    s' ~ Ranks pss
+-- >>> shape $ windows (Dims @[2,2]) (range @[4,3,2])
+-- [3,2,2,2,2]
+windows ::
+  forall w s ws a.
+  ( KnownNats s,
+    KnownNats ws,
+    ws ~ Eval (ExpandWindows w s)
   ) =>
-  Proxy pss ->
+  SNats w -> Array s a -> Array ws a
+windows SNats a = unsafeBackpermute (S.indexWindowsL (rankOf @w)) a
+
+-- | Find the starting positions of occurences of one array in another.
+--
+-- >>> a = cycle @[4,4] (range @'[3])
+-- >>> i = array @[2,2] [1,2,2,0]
+-- >>> pretty $ find i a
+-- [[False,True,False],
+--  [True,False,False],
+--  [False,False,True]]
+find ::
+  forall s' si s a r i' re ws.
+  ( Eq a,
+    KnownNats si,
+    KnownNats s,
+    KnownNats s',
+    KnownNats re,
+    KnownNats i',
+    KnownNat r,
+    KnownNats ws,
+    ws ~ Eval (ExpandWindows i' s),
+    r ~ Eval (Rank s),
+    i' ~ Eval (Rerank r si),
+    re ~ Eval (DimWindows ws s),
+    i' ~ Eval (DeleteDims re ws),
+    s' ~ Eval (GetDims re ws)
+  ) =>
+  Array si a -> Array s a -> Array s' Bool
+find i a = xs
+  where
+    i' = rerank (SNat @r) i
+    ws = windows (SNats @i') a
+    xs = fmap (== i') (extracts (SNats @re) ws)
+
+-- | Find the ending positions of one array in another except where the array overlaps with another copy.
+--
+-- >>> a = konst @[5,5] @Int 1
+-- >>> i = konst @[2,2] @Int 1
+-- >>> pretty $ findNoOverlap i a
+-- [[True,False,True,False],
+--  [False,False,False,False],
+--  [True,False,True,False],
+--  [False,False,False,False]]
+findNoOverlap ::
+  forall s' si s a r i' re ws.
+  ( Eq a,
+    KnownNats si,
+    KnownNats s,
+    KnownNats s',
+    KnownNats re,
+    KnownNats i',
+    KnownNat r,
+    KnownNats ws,
+    ws ~ Eval (ExpandWindows i' s),
+    r ~ Eval (Rank s),
+    i' ~ Eval (Rerank r si),
+    re ~ Eval (DimWindows ws s),
+    i' ~ Eval (DeleteDims re ws),
+    s' ~ Eval (GetDims re ws)
+  ) =>
+  Array si a -> Array s a -> Array s' Bool
+findNoOverlap i a = r
+  where
+    f = find i a
+
+    cl :: [Int] -> [[Int]]
+    cl sh = List.filter (P.not . any (> 0) . List.init) $ List.filter (P.not . all (>= 0)) $ A.arrayAs $ A.tabulate ((\x -> 2 * x - 1) <$> sh) (\s -> List.zipWith (\x x0 -> x - x0 + 1) s sh)
+    go r' s = index f (UnsafeFins s) && not (any (index r' . UnsafeFins) (List.filter (\x -> S.isFinsL x (VU.toList (shape f))) $ fmap (List.zipWith (+) s) (cl (VU.toList (shape i)))))
+    r = unsafeTabulate (go r)
+
+-- | Check if the first array is a prefix of the second.
+--
+-- >>> isPrefixOf (array @[2,2] [0,1,4,5]) a
+-- True
+isPrefixOf ::
+  forall s' s r a.
+  ( Eq a,
+    KnownNats s,
+    KnownNats s',
+    KnownNat r,
+    KnownNats (Eval (Rerank r s)),
+    True ~ Eval (IsSubset s' s),
+    r ~ Eval (Rank s')
+  ) =>
+  Array s' a -> Array s a -> Bool
+isPrefixOf p a = p == cut a
+
+-- | Check if the first array is a suffix of the second.
+--
+-- >>> isSuffixOf (array @[2,2] [18,19,22,23]) a
+-- True
+isSuffixOf ::
+  forall s' s r a.
+  ( Eq a,
+    KnownNats s,
+    KnownNats s',
+    KnownNat r,
+    KnownNats (Eval (Rerank r s)),
+    r ~ Eval (Rank s'),
+    True ~ Eval (IsSubset s' s)
+  ) =>
+  Array s' a -> Array s a -> Bool
+isSuffixOf p a = p == cutSuffix a
+
+-- | Check if the first array is an infix of the second.
+--
+-- >>> isInfixOf (array @[2,2] [18,19,22,23]) a
+-- True
+isInfixOf ::
+  forall s' si s a r i' re ws.
+  ( Eq a,
+    KnownNats si,
+    KnownNats s,
+    KnownNats s',
+    KnownNats re,
+    KnownNats i',
+    KnownNat r,
+    KnownNats ws,
+    ws ~ Eval (ExpandWindows i' s),
+    r ~ Eval (Rank s),
+    i' ~ Eval (Rerank r si),
+    re ~ Eval (DimWindows ws s),
+    i' ~ Eval (DeleteDims re ws),
+    s' ~ Eval (GetDims re ws)
+  ) =>
+  Array si a -> Array s a -> Bool
+isInfixOf p a = or $ find p a
+
+-- | Fill an array with the supplied value without regard to the original shape or cut the array values to match array size.
+--
+-- > validate (def x a) == True
+--
+-- >>> pretty $ fill @'[3] 0 (array @'[0] [])
+-- [0,0,0]
+-- >>> pretty $ fill @'[3] 0 (array @'[4] [1..4])
+-- [1,2,3]
+fill ::
+  forall s' a s.
+  ( KnownNats s,
+    KnownNats s'
+  ) =>
+  a -> Array s a -> Array s' a
+fill x (Array v) = Array (V.take (S.size (VU.fromList (valuesOf @s'))) (v <> V.replicate (S.size (VU.fromList (valuesOf @s')) - V.length v) x))
+
+-- | Cut an array to form a new (smaller) shape. Errors if the new shape is larger. The old array is reranked to the rank of the new shape first.
+--
+-- >>> toDynamic $ cut @'[2] (array @'[4] @Int [0..3])
+-- UnsafeArray [2] [0,1]
+cut ::
+  forall s' s r a.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNat r,
+    KnownNats (Eval (Rerank r s)),
+    True ~ Eval (IsSubset s' s),
+    r ~ Eval (Rank s')
+  ) =>
   Array s a ->
   Array s' a
-slice pss a = tabulate go
+cut a = unsafeBackpermute id (rerank (SNat @r) a)
+
+-- | Cut an array to form a new (smaller) shape, using suffix elements. Errors if the new shape is larger. The old array is reranked to the rank of the new shape first.
+--
+-- >>> toDynamic $ cutSuffix @[2,2] a
+-- UnsafeArray [2,2] [18,19,22,23]
+cutSuffix ::
+  forall s' s a r.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNat r,
+    KnownNats (Eval (Rerank r s)),
+    r ~ Eval (Rank s'),
+    True ~ Eval (IsSubset s' s)
+  ) =>
+  Array s a ->
+  Array s' a
+cutSuffix a = unsafeBackpermute (List.zipWith (+) diffDim) a'
   where
-    go s = index a (zipWith (!!) pss' s)
-    pss' = natValss pss
+    a' = rerank (SNat @r) a
+    diffDim = List.zipWith (-) (VU.toList (shape a')) (valuesOf @s')
+
+-- | Pad an array to form a new shape, supplying a default value for elements outside the shape of the old array. The old array is reranked to the rank of the new shape first.
+--
+-- >>> toDynamic $ pad @'[5] 0 (array @'[4] @Int [0..3])
+-- UnsafeArray [5] [0,1,2,3,0]
+pad ::
+  forall s' a s r.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNat r,
+    KnownNats (Eval (Rerank r s)),
+    r ~ Eval (Rank s')
+  ) =>
+  a ->
+  Array s a ->
+  Array s' a
+pad d a = tabulate (\s -> bool d (index a' (unsafeCoerce s)) (fromFins s `S.isFinsL` VU.toList (shape a')))
+  where
+    a' = rerank (SNat @r) a
+
+-- | Left pad an array to form a new shape, supplying a default value for elements outside the shape of the old array.
+--
+-- >>> toDynamic $ lpad @'[5] 0 (array @'[4] [0..3])
+-- UnsafeArray [5] [0,0,1,2,3]
+-- >>> pretty $ lpad @[3,3] 0 (range @[2,2])
+-- [[0,0,0],
+--  [0,0,1],
+--  [0,2,3]]
+lpad ::
+  forall s' a s r.
+  ( KnownNats s,
+    KnownNats s',
+    KnownNat r,
+    KnownNats (Eval (Rerank r s)),
+    r ~ Eval (Rank s')
+  ) =>
+  a ->
+  Array s a ->
+  Array s' a
+lpad d a = tabulate (\s -> bool d (index a' (UnsafeFins $ olds s)) (olds s `S.isFinsL` VU.toList (shape a')))
+  where
+    a' = rerank (SNat @r) a
+    gap = List.zipWith (-) (valuesOf @s') (VU.toList (shape a'))
+    olds s = List.zipWith (-) (fromFins s) gap
+
+-- | Reshape an array (with the same number of elements).
+--
+-- >>> pretty $ reshape @[4,3,2] a
+-- [[[0,1],
+--   [2,3],
+--   [4,5]],
+--  [[6,7],
+--   [8,9],
+--   [10,11]],
+--  [[12,13],
+--   [14,15],
+--   [16,17]],
+--  [[18,19],
+--   [20,21],
+--   [22,23]]]
+reshape ::
+  forall s' s a.
+  ( Eval (Size s) ~ Eval (Size s'),
+    KnownNats s,
+    KnownNats s'
+  ) =>
+  Array s a ->
+  Array s' a
+reshape = unsafeBackpermute (VU.toList . S.shapen (VU.fromList s) . S.flatten (VU.fromList s') . VU.fromList)
+  where
+    s = valuesOf @s
+    s' = valuesOf @s'
+
+-- | Make an Array single dimensional.
+--
+-- >>> pretty $ flat (range @[2,2])
+-- [0,1,2,3]
+-- >>> pretty (flat $ toScalar 0)
+-- [0]
+flat ::
+  forall s' s a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ '[Eval (Size s)]
+  ) =>
+  Array s a ->
+  Array s' a
+flat a = unsafeModifyShape a
+
+-- | Reshape an array, repeating the original array. The shape of the array should be a suffix of the new shape.
+--
+-- >>> pretty $ repeat @[2,2,2] (array @'[2] [1,2])
+-- [[[1,2],
+--   [1,2]],
+--  [[1,2],
+--   [1,2]]]
+--
+-- > repeat ds (toScalar x) == konst ds x
+repeat ::
+  forall s' s a.
+  ( KnownNats s,
+    KnownNats s',
+    Eval (IsPrefixOf s s') ~ True
+  ) =>
+  Array s a ->
+  Array s' a
+repeat a = unsafeBackpermute (List.drop (S.rankL (valuesOf @s') - rank a)) a
+
+-- | Reshape an array, cycling through the elements without regard to the original shape.
+--
+-- >>> pretty $ cycle @[2,2,2] (array @'[3] [1,2,3])
+-- [[[1,2],
+--   [3,1]],
+--  [[2,3],
+--   [1,2]]]
+cycle ::
+  forall s' s a.
+  ( KnownNats s,
+    KnownNats s'
+  ) =>
+  Array s a ->
+  Array s' a
+cycle a = unsafeBackpermute (VU.toList . S.shapen (shape a) . (`mod` size a) . S.flatten (VU.fromList (valuesOf @s')) . VU.fromList) a
+
+-- | Change rank by adding new dimensions at the front, if the new rank is greater, or combining dimensions (from left to right) into rows, if the new rank is lower.
+--
+-- >>> shape (rerank (SNat @4) a)
+-- [1,2,3,4]
+-- >>> shape (rerank (SNat @2) a)
+-- [6,4]
+--
+-- > flat == rerank 1
+rerank ::
+  forall r s s' a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (Rerank r s)
+  ) =>
+  SNat r -> Array s a -> Array s' a
+rerank _ a = unsafeModifyShape a
+
+-- | Change the order of dimensions.
+--
+-- >>> pretty $ reorder (Dims @[2,0,1]) a
+-- [[[0,4,8],
+--   [12,16,20]],
+--  [[1,5,9],
+--   [13,17,21]],
+--  [[2,6,10],
+--   [14,18,22]],
+--  [[3,7,11],
+--   [15,19,23]]]
+reorder ::
+  forall ds s s' a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (Reorder s ds)
+  ) =>
+  SNats ds ->
+  Array s a ->
+  Array s' a
+reorder SNats a = unsafeBackpermute (\s -> S.insertDimsL (valuesOf @ds) s []) a
 
 -- | Remove single dimensions.
 --
--- >>> let a = [1..24] :: Array '[2,1,3,4,1] Int
--- >>> a
--- [[[[[1],
---     [2],
---     [3],
---     [4]],
---    [[5],
---     [6],
---     [7],
---     [8]],
---    [[9],
---     [10],
---     [11],
---     [12]]]],
---  [[[[13],
---     [14],
---     [15],
---     [16]],
---    [[17],
---     [18],
---     [19],
---     [20]],
---    [[21],
---     [22],
---     [23],
---     [24]]]]]
--- >>> squeeze a
--- [[[1, 2, 3, 4],
---   [5, 6, 7, 8],
---   [9, 10, 11, 12]],
---  [[13, 14, 15, 16],
---   [17, 18, 19, 20],
---   [21, 22, 23, 24]]]
+-- >>> let sq = array [1..24] :: Array '[2,1,3,4,1] Int
+-- >>> shape $ squeeze sq
+-- [2,3,4]
 --
--- >>> squeeze ([1] :: Array '[1,1] Double)
--- 1.0
+-- >>> shape $ squeeze (singleton 0)
+-- []
 squeeze ::
   forall s t a.
-  (t ~ Squeeze s) =>
+  ( KnownNats s,
+    KnownNats t,
+    t ~ Eval (Squeeze s)
+  ) =>
   Array s a ->
   Array t a
-squeeze (Array x) = Array x
+squeeze = unsafeModifyShape
 
--- $scalar
--- Scalar specialisations
-
--- | Unwrapping scalars is probably a performance bottleneck.
+-- | Insert a single dimension at the supplied position.
 --
--- >>> let s = [3] :: Array ('[] :: [Nat]) Int
--- >>> fromScalar s
--- 3
-fromScalar :: (HasShape ('[] :: [Nat])) => Array ('[] :: [Nat]) a -> a
-fromScalar a = index a ([] :: [Int])
+-- >>> shape $ elongate (SNat @1) a
+-- [2,1,3,4]
+-- >>> toDynamic $ elongate (SNat @0) (toScalar 1)
+-- UnsafeArray [1] [1]
+elongate ::
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (InsertDim d 1 s)
+  ) =>
+  Dim d ->
+  Array s a ->
+  Array s' a
+elongate _ a = unsafeModifyShape a
 
--- | Convert a number to a scalar.
+-- | Reverse indices eg transposes the element A/ijk/ to A/kji/.
 --
--- >>> :t toScalar 2
--- toScalar 2 :: FromInteger a => Array '[] a
-toScalar :: (HasShape ('[] :: [Nat])) => a -> Array ('[] :: [Nat]) a
-toScalar a = fromList [a]
+-- >>> (transpose a) ! [1,0,0] == a ! [0,0,1]
+-- True
+-- >>> pretty $ transpose (array @[2,2,2] [1..8])
+-- [[[1,5],
+--   [3,7]],
+--  [[2,6],
+--   [4,8]]]
+transpose ::
+  forall a s s'. (KnownNats s, KnownNats s', s' ~ Eval (Reverse s)) => Array s a -> Array s' a
+transpose a = unsafeBackpermute List.reverse a
 
--- | <https://en.wikipedia.org/wiki/Vector_(mathematics_and_physics) Wiki Vector>
+-- | Inflate (or replicate) an array by inserting a new dimension given a supplied dimension and size.
+--
+-- >>> pretty $ inflate (SNat @0) (SNat @2) (array @'[3] [0,1,2])
+-- [[0,1,2],
+--  [0,1,2]]
+inflate ::
+  forall s' s d x a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (InsertDim d x s)
+  ) =>
+  Dim d ->
+  SNat x ->
+  Array s a ->
+  Array s' a
+inflate SNat _ a = unsafeBackpermute (S.deleteDimL (valueOf @d)) a
+
+-- | Intercalate an array along dimensions.
+--
+-- >>> pretty $ intercalate (SNat @2) (konst @[2,3] 0) a
+-- [[[0,0,1,0,2,0,3],
+--   [4,0,5,0,6,0,7],
+--   [8,0,9,0,10,0,11]],
+--  [[12,0,13,0,14,0,15],
+--   [16,0,17,0,18,0,19],
+--   [20,0,21,0,22,0,23]]]
+intercalate ::
+  forall d ds n n' s si st a.
+  ( KnownNats s,
+    KnownNats si,
+    KnownNats st,
+    KnownNats ds,
+    KnownNat n,
+    KnownNat n',
+    ds ~ '[d],
+    si ~ Eval (DeleteDim d s),
+    n ~ Eval (GetDim d s),
+    n' ~ Eval ((Fcf.-) (Eval ((Fcf.+) n n)) 1),
+    st ~ Eval (InsertDim d n' si)
+  ) =>
+  Dim d -> Array si a -> Array s a -> Array st a
+intercalate SNat i a =
+  joins
+    (Dims @ds)
+    ( vector @n'
+        ( List.intersperse
+            i
+            (toList (extracts (Dims @ds) a))
+        )
+    )
+
+-- | Intersperse an element along dimensions.
+--
+-- >>> pretty $ intersperse (SNat @2) 0 a
+-- [[[0,0,1,0,2,0,3],
+--   [4,0,5,0,6,0,7],
+--   [8,0,9,0,10,0,11]],
+--  [[12,0,13,0,14,0,15],
+--   [16,0,17,0,18,0,19],
+--   [20,0,21,0,22,0,23]]]
+intersperse ::
+  forall d ds n n' s si st a.
+  ( KnownNats s,
+    KnownNats si,
+    KnownNats st,
+    KnownNats ds,
+    KnownNat n,
+    KnownNat n',
+    ds ~ '[d],
+    si ~ Eval (DeleteDim d s),
+    n ~ Eval (GetDim d s),
+    n' ~ n + n - 1,
+    st ~ Eval (InsertDim d n' si)
+  ) =>
+  Dim d -> a -> Array s a -> Array st a
+intersperse (SNat :: SNat d) x a = intercalate (SNat @d) (konst @si x) a
+
+-- | Concatenate dimensions, creating a new dimension at the supplied postion.
+--
+-- >>> pretty $ concats (Dims @[0,1]) (SNat @1) a
+-- [[0,4,8,12,16,20],
+--  [1,5,9,13,17,21],
+--  [2,6,10,14,18,22],
+--  [3,7,11,15,19,23]]
+concats ::
+  forall s s' newd ds a.
+  ( KnownNats s,
+    KnownNats s',
+    s' ~ Eval (ConcatDims ds newd s)
+  ) =>
+  Dims ds ->
+  SNat newd ->
+  Array s a ->
+  Array s' a
+concats SNats SNat a = unsafeBackpermute (S.unconcatDimsIndexL ds n (VU.toList (shape a))) a
+  where
+    n = valueOf @newd
+    ds = valuesOf @ds
+
+-- | Reverses element order along specified dimensions.
+--
+-- >>> pretty $ reverses (Dims @[0,1]) a
+-- [[[20,21,22,23],
+--   [16,17,18,19],
+--   [12,13,14,15]],
+--  [[8,9,10,11],
+--   [4,5,6,7],
+--   [0,1,2,3]]]
+reverses ::
+  forall ds s a.
+  (KnownNats s) =>
+  Dims ds ->
+  Array s a ->
+  Array s a
+reverses SNats a = unsafeBackpermute (S.reverseIndexL (valuesOf @ds) (VU.toList (shape a))) a
+
+-- | Rotate an array by/along dimensions & offsets.
+--
+-- >>> pretty $ rotates (Dims @'[1]) [2] a
+-- [[[8,9,10,11],
+--   [0,1,2,3],
+--   [4,5,6,7]],
+--  [[20,21,22,23],
+--   [12,13,14,15],
+--   [16,17,18,19]]]
+rotates ::
+  forall a ds s.
+  ( KnownNats s,
+    True ~ Eval (IsDims ds s)
+  ) =>
+  Dims ds ->
+  [Int] ->
+  Array s a ->
+  Array s a
+rotates SNats rs a = unsafeBackpermute (S.rotatesIndexL (valuesOf @ds) rs (valuesOf @s)) a
+
+-- | Sort an array along the supplied dimensions.
+--
+-- >>> pretty $ sorts (Dims @'[0]) (array @[2,2] [2,3,1,4])
+-- [[1,4],
+--  [2,3]]
+-- >>> pretty $ sorts (Dims @'[1]) (array @[2,2] [2,3,1,4])
+-- [[2,3],
+--  [1,4]]
+-- >>> pretty $ sorts (Dims @[0,1]) (array @[2,2] [2,3,1,4])
+-- [[1,2],
+--  [3,4]]
+sorts ::
+  forall ds s a si so.
+  ( Ord a,
+    KnownNats s,
+    KnownNats si,
+    KnownNats so,
+    si ~ Eval (DeleteDims ds s),
+    so ~ Eval (GetDims ds s),
+    s ~ Eval (InsertDims ds so si)
+  ) =>
+  Dims ds -> Array s a -> Array s a
+sorts SNats a = joins (Dims @ds) $ unsafeModifyVector sortV (extracts (Dims @ds) a)
+
+-- | The indices into the array if it were sorted by a comparison function along the dimensions supplied.
+--
+-- >>> import Data.Ord (Down (..))
+-- >>> toDynamic $ sortsBy (Dims @'[0]) (fmap Down) (array @[2,2] [2,3,1,4])
+-- UnsafeArray [2,2] [2,3,1,4]
+sortsBy ::
+  forall ds s a b si so.
+  ( Ord b,
+    KnownNats s,
+    KnownNats si,
+    KnownNats so,
+    si ~ Eval (DeleteDims ds s),
+    so ~ Eval (GetDims ds s),
+    s ~ Eval (InsertDims ds so si)
+  ) =>
+  Dims ds -> (Array si a -> Array si b) -> Array s a -> Array s a
+sortsBy SNats c a = joins (Dims @ds) $ unsafeModifyVector (sortByV c) (extracts (Dims @ds) a)
+
+-- | The indices into the array if it were sorted along the dimensions supplied.
+--
+-- >>> orders (Dims @'[0]) (array @[2,2] [2,3,1,4])
+-- [1,0]
+orders ::
+  forall ds s a si so.
+  ( Ord a,
+    KnownNats s,
+    KnownNats si,
+    KnownNats so,
+    si ~ Eval (DeleteDims ds s),
+    so ~ Eval (GetDims ds s),
+    s ~ Eval (InsertDims ds so si)
+  ) =>
+  Dims ds -> Array s a -> Array so Int
+orders SNats a = unsafeModifyVector orderV (extracts (Dims @ds) a)
+
+-- | The indices into the array if it were sorted by a comparison function along the dimensions supplied.
+--
+-- >>> import Data.Ord (Down (..))
+-- >>> ordersBy (Dims @'[0]) (fmap Down) (array @[2,2] [2,3,1,4])
+-- [0,1]
+ordersBy ::
+  forall ds s a b si so.
+  ( Ord b,
+    KnownNats s,
+    KnownNats si,
+    KnownNats so,
+    si ~ Eval (DeleteDims ds s),
+    so ~ Eval (GetDims ds s),
+    s ~ Eval (InsertDims ds so si)
+  ) =>
+  Dims ds -> (Array si a -> Array si b) -> Array s a -> Array so Int
+ordersBy SNats c a = unsafeModifyVector (orderByV c) (extracts (Dims @ds) a)
+
+-- | Apply a binary array function to two arrays with matching shapes across the
+-- supplied dimensions.
+--
+-- Conceptually this is aligned broadcasting as a batch schedule: the outer
+-- dimensions are matched, and the supplied function is applied pointwise across
+-- the shared batch axes.
+--
+-- >>> a = array @[2,3] [0..5]
+-- >>> b = array @'[3] [6..8]
+-- >>> pretty $ telecasts (Dims @'[1]) (Dims @'[0]) (concatenate (SNat @0)) a b
+-- [[0,3,6],
+--  [1,4,7],
+--  [2,5,8]]
+telecasts ::
+  forall sa sb sc sia sib sic ma mb a b c soa sob ds.
+  ( KnownNats sa,
+    KnownNats sb,
+    KnownNats sc,
+    KnownNats sia,
+    KnownNats sib,
+    KnownNats sic,
+    KnownNats soa,
+    KnownNats sob,
+    KnownNats ds,
+    ds ~ Eval (DimsOf soa),
+    sia ~ Eval (DeleteDims ma sa),
+    sib ~ Eval (DeleteDims mb sb),
+    soa ~ Eval (GetDims ma sa),
+    sob ~ Eval (GetDims mb sb),
+    soa ~ sob,
+    sc ~ Eval (InsertDims ds soa sic)
+  ) =>
+  SNats ma -> SNats mb -> (Array sia a -> Array sib b -> Array sic c) -> Array sa a -> Array sb b -> Array sc c
+telecasts SNats SNats f a b = join (zipWith f (extracts (SNats @ma) a) (extracts (SNats @mb) b))
+
+-- | Apply a binary array function to two arrays where the shape of the first
+-- array is a prefix of the second array.
+--
+-- Conceptually this is prefix broadcasting: the smaller array is tiled across
+-- the trailing axes of the larger one before the binary function is applied.
+--
+-- >>> a = array @[2,3] [0..5]
+-- >>> pretty $ transmit (zipWith (+)) (toScalar 1) a
+-- [[1,2,3],
+--  [4,5,6]]
+transmit ::
+  forall sa sb sc a b c ds sib sic sob.
+  ( KnownNats sa,
+    KnownNats sb,
+    KnownNats sc,
+    KnownNats ds,
+    KnownNats sib,
+    KnownNats sic,
+    KnownNats sob,
+    ds ~ Eval (EnumFromTo (Eval (Rank sa)) (Eval (Rank sb) - 1)),
+    sib ~ Eval (DeleteDims ds sb),
+    sob ~ Eval (GetDims ds sb),
+    sb ~ Eval (InsertDims ds sob sib),
+    sc ~ Eval (InsertDims ds sob sic),
+    True ~ Eval (IsPrefixOf sa sb)
+  ) =>
+  (Array sa a -> Array sib b -> Array sic c) -> Array sa a -> Array sb b -> Array sc c
+transmit f a b = maps (Dims @ds) (f a) b
+
+-- | A one-dimensional array.
 type Vector s a = Array '[s] a
 
--- | Vector specialisation of 'sequent'
-sequentv :: forall n. (KnownNat n) => Vector n Int
-sequentv = sequent
+-- | Create a one-dimensional array.
+--
+-- >>> pretty $ vector @3 @Int [2,3,4]
+-- [2,3,4]
+vector ::
+  forall n a t.
+  ( FromVector t a,
+    KnownNat n
+  ) =>
+  t ->
+  Array '[n] a
+vector xs = array xs
 
--- | <https://en.wikipedia.org/wiki/Matrix_(mathematics) Wiki Matrix>
+-- | vector with an explicit SNat rather than a KnownNat constraint.
+--
+-- >>> pretty $ vector' @Int (SNat @3) [2,3,4]
+-- [2,3,4]
+vector' ::
+  forall a n t.
+  (FromVector t a) =>
+  SNat n ->
+  t ->
+  Array '[n] a
+vector' n xs = withKnownNat n (vector xs)
+
+-- | Vector specialisation of 'range'
+--
+-- >>> toDynamic $ iota @5
+-- UnsafeArray [5] [0,1,2,3,4]
+iota :: forall n. (KnownNat n) => Vector n Int
+iota = range
+
+-- | A two-dimensional array.
 type Matrix m n a = Array '[m, n] a
 
-instance
-  ( Multiplicative a,
-    P.Distributive a,
-    Subtractive a,
-    KnownNat m,
-    HasShape '[m, m]
+-- * row (first dimension) specializations
+
+-- | Add a new row
+--
+-- >>> pretty $ cons (array @'[2] [0,1]) (array @[2,2] [2,3,4,5])
+-- [[0,1],
+--  [2,3],
+--  [4,5]]
+cons ::
+  forall st s sh a.
+  ( KnownNats st,
+    KnownNats s,
+    KnownNats sh,
+    True ~ Eval (InsertOk 0 st sh),
+    s ~ Eval (IncAt 0 st),
+    sh ~ Eval (DeleteDim 0 st)
   ) =>
-  Multiplicative (Matrix m m a)
-  where
-  (*) = mmult
+  Array sh a -> Array st a -> Array s a
+cons =
+  prepend (SNat @0)
 
-  one = ident
-
-instance
-  ( Multiplicative a,
-    P.Distributive a,
-    Subtractive a,
-    Eq a,
-    ExpField a,
-    KnownNat m,
-    HasShape '[m, m]
+-- | Add a new row at the end
+--
+-- >>> pretty $ snoc (array @[2,2] [0,1,2,3]) (array @'[2] [4,5])
+-- [[0,1],
+--  [2,3],
+--  [4,5]]
+snoc ::
+  forall si s sl a.
+  ( KnownNats si,
+    KnownNats s,
+    KnownNats sl,
+    True ~ Eval (InsertOk 0 si sl),
+    s ~ Eval (IncAt 0 si),
+    sl ~ Eval (DeleteDim 0 si)
   ) =>
-  Divisive (Matrix m m a)
-  where
-  recip a = invtri (transpose (chol a)) * invtri (chol a)
+  Array si a -> Array sl a -> Array s a
+snoc = append (SNat @0)
 
--- | <https://math.stackexchange.com/questions/1003801/inverse-of-an-invertible-upper-triangular-matrix-of-order-3 Inverse of a triangular> matrix.
-invtri :: forall a n. (KnownNat n, ExpField a, Eq a) => Array '[n, n] a -> Array '[n, n] a
-invtri a = sum (fmap (l ^) (sequentv :: Vector n Int)) * ti
-  where
-    ti = undiag (fmap recip (diag a))
-    tl = a - undiag (diag a)
-    l = negate (ti * tl)
-
--- | cholesky decomposition
+-- | split an array into the first row and the remaining rows.
 --
--- Uses the <https://en.wikipedia.org/wiki/Cholesky_decomposition#The_Cholesky_algorithm Cholesky-Crout> algorithm.
-chol :: (KnownNat n, ExpField a) => Array '[n, n] a -> Array '[n, n] a
-chol a =
-  let l =
-        tabulate
-          ( \[i, j] ->
-              bool
-                ( one
-                    / index l [j, j]
-                    * ( index a [i, j]
-                          - sum
-                            ( (\k -> index l [i, k] * index l [j, k])
-                                <$> ([zero .. (j - one)] :: [Int])
-                            )
-                      )
-                )
-                ( sqrt
-                    ( index a [i, i]
-                        - sum
-                          ( (\k -> index l [j, k] ^ 2)
-                              <$> ([zero .. (j - one)] :: [Int])
-                          )
-                    )
-                )
-                (i == j)
-          )
-   in l
-
--- | Extract specialised to a matrix.
---
--- >>> row 1 m
--- [4, 5, 6, 7]
-row :: forall m n a. (KnownNat m, KnownNat n, HasShape '[m, n]) => Int -> Matrix m n a -> Vector n a
-row i (Array a) = Array $ V.slice (i * n) n a
-  where
-    n = fromIntegral $ natVal @n Proxy
-
--- | Row extraction checked at type level.
---
--- >>> safeRow (Proxy :: Proxy 1) m
--- [4, 5, 6, 7]
---
--- >>> safeRow (Proxy :: Proxy 3) m
--- ...
--- ... index outside range
--- ...
-safeRow :: forall m n a j. ('True ~ CheckIndex j m, KnownNat j, KnownNat m, KnownNat n, HasShape '[m, n]) => Proxy j -> Matrix m n a -> Vector n a
-safeRow _j (Array a) = Array $ V.slice (j * n) n a
-  where
-    n = fromIntegral $ natVal @n Proxy
-    j = fromIntegral $ natVal @j Proxy
-
--- | Extract specialised to a matrix.
---
--- >>> col 1 m
--- [1, 5, 9]
-col :: forall m n a. (KnownNat m, KnownNat n, HasShape '[m, n]) => Int -> Matrix m n a -> Vector n a
-col i (Array a) = Array $ V.generate m (\x -> V.unsafeIndex a (i + x * n))
-  where
-    m = fromIntegral $ natVal @m Proxy
-    n = fromIntegral $ natVal @n Proxy
-
--- | Column extraction checked at type level.
---
--- >>> safeCol (Proxy :: Proxy 1) m
--- [1, 5, 9]
---
--- >>> safeCol (Proxy :: Proxy 4) m
--- ...
--- ... index outside range
--- ...
-safeCol :: forall m n a j. ('True ~ CheckIndex j n, KnownNat j, KnownNat m, KnownNat n, HasShape '[m, n]) => Proxy j -> Matrix m n a -> Vector n a
-safeCol _j (Array a) = Array $ V.generate m (\x -> V.unsafeIndex a (j + x * n))
-  where
-    m = fromIntegral $ natVal @m Proxy
-    n = fromIntegral $ natVal @n Proxy
-    j = fromIntegral $ natVal @j Proxy
-
--- | Matrix multiplication.
---
--- This is dot sum (*) specialised to matrices
---
--- >>> let a = [1, 2, 3, 4] :: Array '[2, 2] Int
--- >>> let b = [5, 6, 7, 8] :: Array '[2, 2] Int
--- >>> a
--- [[1, 2],
---  [3, 4]]
---
--- >>> b
--- [[5, 6],
---  [7, 8]]
---
--- >>> mmult a b
--- [[19, 22],
---  [43, 50]]
-mmult ::
-  forall m n k a.
-  ( KnownNat k,
-    KnownNat m,
-    KnownNat n,
-    HasShape [m, n],
-    Ring a
+-- >>> import Data.Bifunctor (bimap)
+-- >>> bimap toDynamic toDynamic $ uncons (array @[3,2] [0..5])
+-- (UnsafeArray [2] [0,1],UnsafeArray [2,2] [2,3,4,5])
+uncons ::
+  forall a s sh st ls os ds.
+  ( KnownNats s,
+    KnownNats sh,
+    KnownNats st,
+    ds ~ '[0],
+    sh ~ Eval (DeleteDims ds s),
+    KnownNats ls,
+    KnownNats os,
+    os ~ Eval (Replicate (Eval (Rank ds)) 1),
+    ls ~ Eval (GetLastPositions ds s),
+    Eval (SlicesOk ds os ls s) ~ True,
+    st ~ Eval (SetDims ds ls s)
   ) =>
-  Array [m, k] a ->
-  Array [k, n] a ->
-  Array [m, n] a
-mmult (Array x) (Array y) = tabulate go
+  Array s a -> (Array sh a, Array st a)
+uncons a = (heads (Dims @ds) a, tails (Dims @ds) a)
+
+-- | split an array into the initial rows and the last row.
+--
+-- >>> import Data.Bifunctor (bimap)
+-- >>> bimap toDynamic toDynamic $ unsnoc (array @[3,2] [0..5])
+-- (UnsafeArray [2,2] [0,1,2,3],UnsafeArray [2] [4,5])
+unsnoc ::
+  forall ds os s a ls si sl.
+  ( KnownNats s,
+    KnownNats ds,
+    KnownNats si,
+    KnownNats ls,
+    KnownNats os,
+    KnownNats sl,
+    ds ~ '[0],
+    Eval (SlicesOk ds os ls s) ~ True,
+    os ~ Eval (Replicate (Eval (Rank ds)) 0),
+    ls ~ Eval (GetLastPositions ds s),
+    si ~ Eval (SetDims ds ls s),
+    sl ~ Eval (DeleteDims ds s)
+  ) =>
+  Array s a -> (Array si a, Array sl a)
+unsnoc a = (inits (Dims @ds) a, lasts (Dims @ds) a)
+
+-- | Convenience pattern for row extraction and consolidation at the beginning of an Array.
+--
+-- >>> (x:<xs) = array @'[4] [0..3]
+-- >>> toDynamic x
+-- UnsafeArray [] [0]
+-- >>> toDynamic xs
+-- UnsafeArray [3] [1,2,3]
+-- >>> toDynamic (x:<xs)
+-- UnsafeArray [4] [0,1,2,3]
+pattern (:<) ::
+  forall s sh st a os ls ds.
+  ( KnownNats s,
+    KnownNats sh,
+    KnownNats st,
+    True ~ Eval (InsertOk 0 st sh),
+    s ~ Eval (IncAt 0 st),
+    ds ~ '[0],
+    sh ~ Eval (DeleteDims ds s),
+    KnownNats ls,
+    KnownNats os,
+    Eval (SlicesOk ds os ls s) ~ True,
+    os ~ Eval (Replicate (Eval (Rank ds)) 1),
+    ls ~ Eval (GetLastPositions ds s),
+    st ~ Eval (SetDims ds ls s)
+  ) =>
+  Array sh a -> Array st a -> Array s a
+pattern x :< xs <- (uncons -> (x, xs))
   where
-    go [] = throw (NumHaskException "Needs two dimensions")
-    go [_] = throw (NumHaskException "Needs two dimensions")
-    go (i : j : _) = sum $ V.zipWith (*) (V.slice (fromIntegral i * k) k x) (V.generate k (\x' -> y V.! (fromIntegral j + x' * n)))
-    n = fromIntegral $ natVal @n Proxy
-    k = fromIntegral $ natVal @k Proxy
-{-# INLINE mmult #-}
+    x :< xs = cons x xs
+
+infix 5 :<
+
+{-# COMPLETE (:<) :: Array #-}
+
+-- | Convenience pattern for row extraction and consolidation at the end of an Array.
+--
+-- >>> (xs:>x) = array @'[4] [0..3]
+-- >>> toDynamic x
+-- UnsafeArray [] [3]
+-- >>> toDynamic xs
+-- UnsafeArray [3] [0,1,2]
+-- >>> toDynamic (xs:>x)
+-- UnsafeArray [4] [0,1,2,3]
+pattern (:>) ::
+  forall si sl s a ds ls os.
+  ( KnownNats si,
+    KnownNats sl,
+    KnownNats s,
+    True ~ Eval (InsertOk 0 si sl),
+    s ~ Eval (IncAt 0 si),
+    KnownNats ds,
+    KnownNats ls,
+    KnownNats os,
+    sl ~ Eval (DeleteDim 0 si),
+    ds ~ '[0],
+    Eval (SlicesOk ds os ls s) ~ True,
+    os ~ Eval (Replicate (Eval (Rank ds)) 0),
+    ls ~ Eval (GetLastPositions ds s),
+    si ~ Eval (SetDims ds ls s),
+    sl ~ Eval (DeleteDims ds s)
+  ) =>
+  Array si a -> Array sl a -> Array s a
+pattern xs :> x <- (unsnoc -> (xs, x))
+  where
+    xs :> x = snoc xs x
+
+infix 5 :>
+
+{-# COMPLETE (:>) :: Array #-}
+
+-- | Generate an array of uniform random variates between a range.
+--
+-- >>> import System.Random.Stateful hiding (uniform)
+-- >>> g <- newIOGenM (mkStdGen 42)
+-- >>> u <- uniform @[2,3,4] @Int g (0,9)
+-- >>> pretty u
+-- [[[0,7,0,2],
+--   [1,7,4,2],
+--   [5,9,8,2]],
+--  [[9,8,1,0],
+--   [2,2,8,2],
+--   [2,8,0,6]]]
+uniform ::
+  forall s a g m.
+  ( StatefulGen g m,
+    UniformRange a,
+    KnownNats s
+  ) =>
+  g -> (a, a) -> m (Array s a)
+uniform g r = do
+  v <- V.replicateM (S.size (VU.fromList (valuesOf @s))) (uniformRM r g)
+  pure $ array v
